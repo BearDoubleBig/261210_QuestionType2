@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="FX3UMonitor.Tests/FX3UMonitor.Tests.csproj" />
+  <Project Path="FX3UMonitor/FX3UMonitor.csproj" />
+</Solution>
