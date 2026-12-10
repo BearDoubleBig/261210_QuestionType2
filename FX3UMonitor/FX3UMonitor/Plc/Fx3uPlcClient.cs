@@ -7,7 +7,7 @@ namespace FX3UMonitor.Plc;
 /// 三菱 PLC FX3U Serial Port 通訊類別（9600, 7, Even, 1）。
 /// 封裝讀取 X0~X17、讀取 Y0~Y17 及強制 Y0~Y17 ON/OFF 指令與回應解析。
 /// </summary>
-public sealed class Fx3uPlcClient : IDisposable
+public sealed class Fx3uPlcClient : IFx3uPlcTransport
 {
     public const byte Stx = 0x02;
     public const byte Etx = 0x03;
@@ -42,6 +42,11 @@ public sealed class Fx3uPlcClient : IDisposable
     /// 是否已建立 Serial Port 連線。
     /// </summary>
     public bool IsConnected => _serialPort is { IsOpen: true };
+
+    /// <summary>
+    /// 連線狀態顯示標籤。
+    /// </summary>
+    public string ConnectionLabel => IsConnected ? $"實體 PLC ({PortName})" : "未連線";
 
     /// <summary>
     /// 通訊封包紀錄事件（方向、訊息內容）。

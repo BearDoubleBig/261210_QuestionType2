@@ -1,21 +1,30 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
+using FX3UMonitor.Controls;
 using FX3UMonitor.Plc;
+using FX3UMonitor.Question2;
 
 namespace FX3UMonitor;
 
 /// <summary>
 /// 三菱 PLC FX3U 機台監控主視窗。
-/// 包含 32 個 X/Y 狀態燈號（ON 亮綠燈、OFF 熄滅）與 16 個 Y 接點強制切換按鈕。
+/// 採 TabControl 雙分頁架構：
+/// - 分頁 1：I/O 監控與測試（32 顆 X/Y 燈號 + 16 顆 Y 強制切換按鈕）
+/// - 分頁 2：機丙第二題（顏色辨別與姿勢調整：狀態看板、紅/黑/總計數、雙控制權、手動點動、自動/原點與急停互鎖）
 /// </summary>
 public sealed class MainForm : Form
 {
     private const int PointCount = 16;
-    private const int PollIntervalMs = 300;
+    private const int PollIntervalMs = 150;
     private const int MaxLogLines = 300;
 
-    private readonly Fx3uPlcClient _plcClient = new();
+    private readonly Fx3uPlcClient _realPlcClient = new();
+    private readonly SimulatedFx3uPlcTransport _simPlcClient = new();
+    private readonly Station2Controller _station2Controller = new();
     private readonly System.Windows.Forms.Timer _pollTimer = new();
+    private readonly ToolTip _toolTip = new();
+
+    private IFx3uPlcTransport? _activeTransport;
 
     private readonly bool[] _currentXStates = new bool[PointCount];
     private readonly bool[] _currentYStates = new bool[PointCount];
@@ -27,9 +36,11 @@ public sealed class MainForm : Form
     private ComboBox _cmbPorts = null!;
     private Button _btnRefreshPorts = null!;
     private Button _btnConnect = null!;
+    private Button _btnSimulate = null!;
     private Button _btnReadOnce = null!;
     private CheckBox _chkAutoPoll = null!;
     private Label _lblConnectionStatus = null!;
+    private Station2Panel _station2Panel = null!;
     private TextBox _txtLog = null!;
 
     private bool _isPollingBusy;
@@ -44,7 +55,9 @@ public sealed class MainForm : Form
 
     private void InitializePlc()
     {
-        _plcClient.CommunicationLogged += OnPlcCommunicationLogged;
+        _realPlcClient.CommunicationLogged += OnPlcCommunicationLogged;
+        _simPlcClient.CommunicationLogged += OnPlcCommunicationLogged;
+        _station2Controller.StatusLogged += msg => OnPlcCommunicationLogged("ST2", msg);
 
         _pollTimer.Interval = PollIntervalMs;
         _pollTimer.Tick += async (_, _) => await PollPlcStatesAsync();
@@ -52,41 +65,77 @@ public sealed class MainForm : Form
 
     private void InitializeUi()
     {
-        Text = "機丙機台監控系統 - 三菱 PLC FX3U";
+        Text = "機丙機台監控系統 - 三菱 PLC FX3U（I/O 監控 & 第二題顏色辨別與姿勢調整）";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(1060, 760);
-        Size = new Size(1100, 780);
+        MinimumSize = new Size(1160, 820);
+        Size = new Size(1220, 860);
         BackColor = Color.FromArgb(245, 247, 250);
         Font = new Font("Microsoft JhengHei UI", 9.5f);
 
         var rootLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(12),
+            Padding = new Padding(10),
             ColumnCount = 1,
-            RowCount = 5
+            RowCount = 3
         };
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 178));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
+
+        var tabControl = new TabControl
+        {
+            Dock = DockStyle.Fill
+        };
+
+        var tabIoMonitor = new TabPage("I/O 監控與測試 (X0~X17 / Y0~Y17)")
+        {
+            BackColor = Color.FromArgb(245, 247, 250),
+            Padding = new Padding(6)
+        };
+        tabIoMonitor.Controls.Add(BuildIoMonitorTabContent());
+
+        var tabQuestion2 = new TabPage("機丙第二題（顏色辨別與姿勢調整）")
+        {
+            BackColor = Color.FromArgb(245, 247, 250)
+        };
+        _station2Panel = new Station2Panel(_station2Controller);
+        tabQuestion2.Controls.Add(_station2Panel);
+
+        tabControl.TabPages.Add(tabIoMonitor);
+        tabControl.TabPages.Add(tabQuestion2);
 
         rootLayout.Controls.Add(BuildConnectionGroup(), 0, 0);
-        rootLayout.Controls.Add(BuildLampGroup("讀取狀態 - 輸入接點 X0 ~ X7 / X10 ~ X17（ON 亮綠燈 / OFF 熄滅）", "X", _xLamps), 0, 1);
-        rootLayout.Controls.Add(BuildLampGroup("讀取狀態 - 輸出接點 Y0 ~ Y7 / Y10 ~ Y17（ON 亮綠燈 / OFF 熄滅）", "Y", _yLamps), 0, 2);
-        rootLayout.Controls.Add(BuildYControlGroup(), 0, 3);
-        rootLayout.Controls.Add(BuildLogGroup(), 0, 4);
+        rootLayout.Controls.Add(tabControl, 0, 1);
+        rootLayout.Controls.Add(BuildLogGroup(), 0, 2);
 
         Controls.Add(rootLayout);
         UpdateUiConnectionState();
+    }
+
+    private Control BuildIoMonitorTabContent()
+    {
+        var panel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 3
+        };
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        panel.Controls.Add(BuildLampGroup("讀取狀態 - 輸入接點 X0 ~ X7 / X10 ~ X17（ON 亮綠燈 / OFF 熄滅；滑鼠移上可看點位說明）", "X", _xLamps, Station2IoMap.InputDescriptions), 0, 0);
+        panel.Controls.Add(BuildLampGroup("讀取狀態 - 輸出接點 Y0 ~ Y7 / Y10 ~ Y17（ON 亮綠燈 / OFF 熄滅；滑鼠移上可看點位說明）", "Y", _yLamps, Station2IoMap.OutputDescriptions), 0, 1);
+        panel.Controls.Add(BuildYControlGroup(), 0, 2);
+        return panel;
     }
 
     private GroupBox BuildConnectionGroup()
     {
         var group = new GroupBox
         {
-            Text = "Serial Port 連線設定（三菱 PLC FX3U）",
+            Text = "Serial Port 連線設定（三菱 PLC FX3U / 離線模擬）",
             Dock = DockStyle.Fill,
             Padding = new Padding(10, 4, 10, 6)
         };
@@ -95,8 +144,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            AutoSize = false
+            WrapContents = false
         };
 
         var lblPort = new Label
@@ -109,36 +157,49 @@ public sealed class MainForm : Form
         _cmbPorts = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 105,
+            Width = 100,
             Margin = new Padding(0, 5, 6, 0)
         };
 
         _btnRefreshPorts = new Button
         {
             Text = "重新整理",
-            Width = 82,
+            Width = 78,
             Height = 29,
-            Margin = new Padding(0, 4, 10, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
         _btnRefreshPorts.Click += (_, _) => RefreshAvailablePorts();
 
         _btnConnect = new Button
         {
-            Text = "連線",
-            Width = 86,
+            Text = "連線 PLC",
+            Width = 88,
             Height = 29,
             BackColor = Color.FromArgb(37, 99, 235),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 10, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
         _btnConnect.FlatAppearance.BorderSize = 0;
         _btnConnect.Click += OnConnectButtonClick;
 
+        _btnSimulate = new Button
+        {
+            Text = "離線模擬",
+            Width = 88,
+            Height = 29,
+            BackColor = Color.FromArgb(124, 58, 237),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(0, 4, 10, 0)
+        };
+        _btnSimulate.FlatAppearance.BorderSize = 0;
+        _btnSimulate.Click += OnSimulateButtonClick;
+
         _btnReadOnce = new Button
         {
             Text = "單次讀取",
-            Width = 86,
+            Width = 82,
             Height = 29,
             Margin = new Padding(0, 4, 10, 0)
         };
@@ -149,11 +210,11 @@ public sealed class MainForm : Form
             Text = $"自動輪詢 ({PollIntervalMs}ms)",
             Checked = true,
             AutoSize = true,
-            Margin = new Padding(0, 8, 14, 0)
+            Margin = new Padding(0, 8, 12, 0)
         };
         _chkAutoPoll.CheckedChanged += (_, _) =>
         {
-            if (_plcClient.IsConnected)
+            if (_activeTransport is { IsConnected: true })
             {
                 _pollTimer.Enabled = _chkAutoPoll.Checked;
             }
@@ -164,7 +225,7 @@ public sealed class MainForm : Form
             Text = "參數：9600, 7, Even, 1",
             AutoSize = true,
             ForeColor = Color.FromArgb(71, 85, 105),
-            Margin = new Padding(0, 9, 14, 0)
+            Margin = new Padding(0, 9, 12, 0)
         };
 
         _lblConnectionStatus = new Label
@@ -182,6 +243,7 @@ public sealed class MainForm : Form
             _cmbPorts,
             _btnRefreshPorts,
             _btnConnect,
+            _btnSimulate,
             _btnReadOnce,
             _chkAutoPoll,
             lblParams,
@@ -192,7 +254,7 @@ public sealed class MainForm : Form
         return group;
     }
 
-    private GroupBox BuildLampGroup(string title, string prefix, LedIndicator[] lamps)
+    private GroupBox BuildLampGroup(string title, string prefix, LedIndicator[] lamps, string[] descriptions)
     {
         var group = new GroupBox
         {
@@ -218,6 +280,7 @@ public sealed class MainForm : Form
                 Dock = DockStyle.Fill,
                 Margin = new Padding(2)
             };
+            _toolTip.SetToolTip(lamp, descriptions[i]);
             lamps[i] = lamp;
             table.Controls.Add(lamp, i, 0);
         }
@@ -268,6 +331,7 @@ public sealed class MainForm : Form
             button.FlatAppearance.BorderColor = Color.FromArgb(148, 163, 184);
             button.FlatAppearance.BorderSize = 1;
             button.Click += async (_, _) => await OnForceYButtonClickAsync(index);
+            _toolTip.SetToolTip(button, Station2IoMap.OutputDescriptions[index]);
 
             _yButtons[index] = button;
             table.Controls.Add(button, index % 8, index / 8);
@@ -281,9 +345,9 @@ public sealed class MainForm : Form
     {
         var group = new GroupBox
         {
-            Text = "通訊紀錄（TX / RX HEX）",
+            Text = "通訊與機台狀態紀錄（TX / RX HEX / 流程日誌）",
             Dock = DockStyle.Fill,
-            Padding = new Padding(8, 6, 8, 8)
+            Padding = new Padding(8, 4, 8, 6)
         };
 
         var panel = new TableLayoutPanel
@@ -293,7 +357,7 @@ public sealed class MainForm : Form
             RowCount = 2
         };
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
 
         _txtLog = new TextBox
         {
@@ -310,7 +374,7 @@ public sealed class MainForm : Form
         {
             Text = "清除紀錄",
             Width = 88,
-            Height = 26,
+            Height = 24,
             Anchor = AnchorStyles.Right | AnchorStyles.Bottom
         };
         btnClear.Click += (_, _) => _txtLog.Clear();
@@ -341,29 +405,30 @@ public sealed class MainForm : Form
 
     private async void OnConnectButtonClick(object? sender, EventArgs e)
     {
-        if (_plcClient.IsConnected)
+        if (_activeTransport == _realPlcClient && _realPlcClient.IsConnected)
         {
-            _pollTimer.Stop();
-            _plcClient.Disconnect();
-            ResetAllIndicators();
-            UpdateUiConnectionState();
+            DisconnectActiveTransport();
             return;
         }
 
         if (_cmbPorts.SelectedItem is not string portName || string.IsNullOrWhiteSpace(portName))
         {
-            MessageBox.Show(this, "找不到可用的 COM Port，請確認 PLC 傳輸線已連接後再按「重新整理」。", "連線提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "找不到可用的 COM Port，請確認 PLC 傳輸線已連接後再按「重新整理」，或點擊「離線模擬」進行流程測試。", "連線提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
+        DisconnectActiveTransport();
+
         try
         {
-            _plcClient.Connect(portName);
+            _realPlcClient.Connect(portName);
+            _activeTransport = _realPlcClient;
+            _station2Panel.SetSimulator(null);
+            _station2Controller.AttachTransport(_activeTransport);
             UpdateUiConnectionState();
 
-            // 連線成功後立即讀取一次 X/Y 狀態，再依勾選啟動自動輪詢
             await PollPlcStatesAsync();
-            if (_plcClient.IsConnected && _chkAutoPoll.Checked)
+            if (_activeTransport is { IsConnected: true } && _chkAutoPoll.Checked)
             {
                 _pollTimer.Start();
             }
@@ -372,13 +437,58 @@ public sealed class MainForm : Form
         {
             AppendLog("ERR", $"連線失敗：{ex.Message}");
             MessageBox.Show(this, $"無法開啟 {portName}：\r\n{ex.Message}", "連線失敗", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            UpdateUiConnectionState();
+            DisconnectActiveTransport();
         }
+    }
+
+    private async void OnSimulateButtonClick(object? sender, EventArgs e)
+    {
+        if (_activeTransport == _simPlcClient && _simPlcClient.IsConnected)
+        {
+            DisconnectActiveTransport();
+            return;
+        }
+
+        DisconnectActiveTransport();
+
+        _simPlcClient.ResetToMechanicalHome();
+        _simPlcClient.Connect();
+        _activeTransport = _simPlcClient;
+        _station2Panel.SetSimulator(_simPlcClient);
+        _station2Controller.AttachTransport(_activeTransport);
+        UpdateUiConnectionState();
+
+        await PollPlcStatesAsync();
+        if (_chkAutoPoll.Checked)
+        {
+            _pollTimer.Start();
+        }
+    }
+
+    private void DisconnectActiveTransport()
+    {
+        _pollTimer.Stop();
+        _station2Controller.AttachTransport(null);
+        _station2Panel.SetSimulator(null);
+
+        if (_realPlcClient.IsConnected)
+        {
+            _realPlcClient.Disconnect();
+        }
+
+        if (_simPlcClient.IsConnected)
+        {
+            _simPlcClient.Disconnect();
+        }
+
+        _activeTransport = null;
+        ResetAllIndicators();
+        UpdateUiConnectionState();
     }
 
     private async Task PollPlcStatesAsync()
     {
-        if (!_plcClient.IsConnected || _isPollingBusy || _isCommandBusy)
+        if (_activeTransport is not { IsConnected: true } transport || _isPollingBusy || _isCommandBusy)
         {
             return;
         }
@@ -386,11 +496,14 @@ public sealed class MainForm : Form
         _isPollingBusy = true;
         try
         {
-            bool[] xStates = await _plcClient.ReadXAsync();
-            bool[] yStates = await _plcClient.ReadYAsync();
+            bool[] xStates = await transport.ReadXAsync();
+            bool[] yStates = await transport.ReadYAsync();
 
             ApplyXStates(xStates);
             ApplyYStates(yStates);
+
+            var snapshot = new Station2IoSnapshot(xStates, yStates);
+            await _station2Controller.ProcessIoSnapshotAsync(snapshot);
         }
         catch (Exception ex)
         {
@@ -404,9 +517,9 @@ public sealed class MainForm : Form
 
     private async Task OnForceYButtonClickAsync(int index)
     {
-        if (!_plcClient.IsConnected)
+        if (_activeTransport is not { IsConnected: true } transport)
         {
-            MessageBox.Show(this, "請先連接三菱 PLC FX3U。", "尚未連線", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "請先連接三菱 PLC FX3U 或啟動「離線模擬」。", "尚未連線", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
@@ -415,17 +528,15 @@ public sealed class MainForm : Form
             return;
         }
 
-        // 依目前畫面記錄的 Y 狀態決定送出 ON 或 OFF（目前為 OFF -> 送 ON；反之送 OFF）
         bool targetOn = !_currentYStates[index];
         string pointName = Fx3uPlcClient.GetOctalPointName("Y", index);
 
         _isCommandBusy = true;
         try
         {
-            await _plcClient.ForceYAsync(index, targetOn);
+            await transport.ForceYAsync(index, targetOn);
 
-            // 指令送出成功後立即回讀 Y 狀態更新燈號與畫面狀態
-            bool[] latestY = await _plcClient.ReadYAsync();
+            bool[] latestY = await transport.ReadYAsync();
             ApplyYStates(latestY);
         }
         catch (Exception ex)
@@ -473,16 +584,21 @@ public sealed class MainForm : Form
 
     private void UpdateUiConnectionState()
     {
-        bool connected = _plcClient.IsConnected;
+        bool connected = _activeTransport is { IsConnected: true };
+        bool isRealConnected = _activeTransport == _realPlcClient && _realPlcClient.IsConnected;
+        bool isSimConnected = _activeTransport == _simPlcClient && _simPlcClient.IsConnected;
 
         _cmbPorts.Enabled = !connected;
         _btnRefreshPorts.Enabled = !connected;
         _btnReadOnce.Enabled = connected;
 
-        _btnConnect.Text = connected ? "斷線" : "連線";
-        _btnConnect.BackColor = connected ? Color.FromArgb(220, 38, 38) : Color.FromArgb(37, 99, 235);
+        _btnConnect.Text = isRealConnected ? "斷線 PLC" : "連線 PLC";
+        _btnConnect.BackColor = isRealConnected ? Color.FromArgb(220, 38, 38) : Color.FromArgb(37, 99, 235);
 
-        _lblConnectionStatus.Text = connected ? $"● 已連線 ({_plcClient.PortName})" : "● 未連線";
+        _btnSimulate.Text = isSimConnected ? "停止模擬" : "離線模擬";
+        _btnSimulate.BackColor = isSimConnected ? Color.FromArgb(220, 38, 38) : Color.FromArgb(124, 58, 237);
+
+        _lblConnectionStatus.Text = connected ? $"● 已連線：{_activeTransport!.ConnectionLabel}" : "● 未連線";
         _lblConnectionStatus.ForeColor = connected ? Color.FromArgb(22, 163, 74) : Color.Crimson;
 
         foreach (Button btn in _yButtons)
@@ -519,17 +635,16 @@ public sealed class MainForm : Form
         _txtLog.AppendText($"[{timestamp}] [{tag,-3}] {message}{Environment.NewLine}");
     }
 
-    private void InitializeComponent()
-    {
-
-    }
-
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         _pollTimer.Stop();
         _pollTimer.Dispose();
-        _plcClient.CommunicationLogged -= OnPlcCommunicationLogged;
-        _plcClient.Dispose();
+        _toolTip.Dispose();
+        _station2Controller.Dispose();
+        _realPlcClient.CommunicationLogged -= OnPlcCommunicationLogged;
+        _simPlcClient.CommunicationLogged -= OnPlcCommunicationLogged;
+        _realPlcClient.Dispose();
+        _simPlcClient.Dispose();
         base.OnFormClosing(e);
     }
 
@@ -593,7 +708,6 @@ public sealed class MainForm : Form
             int y = 6;
             var ledRect = new Rectangle(x, y, diameter, diameter);
 
-            // 燈號本體（ON 亮綠燈，OFF 熄滅）
             Color fillColor = _isOn ? Color.FromArgb(34, 197, 94) : Color.FromArgb(71, 85, 105);
             Color borderColor = _isOn ? Color.FromArgb(21, 128, 61) : Color.FromArgb(51, 65, 85);
 
@@ -602,7 +716,6 @@ public sealed class MainForm : Form
                 g.FillEllipse(fillBrush, ledRect);
             }
 
-            // 亮燈高光效果
             if (_isOn)
             {
                 int hlSize = Math.Max(6, diameter / 3);
@@ -616,7 +729,6 @@ public sealed class MainForm : Form
                 g.DrawEllipse(borderPen, ledRect);
             }
 
-            // 底部接點名稱
             var textRect = new Rectangle(0, y + diameter + 4, Width, Height - (y + diameter + 4));
             TextRenderer.DrawText(
                 g,
