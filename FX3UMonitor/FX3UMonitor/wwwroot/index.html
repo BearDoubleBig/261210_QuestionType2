@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FX3U 機電整合丙級第二題 — 3D 數位孿生</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Three.js 3D Viewport -->
+  <div id="canvas-container" aria-label="機電整合丙級第二題 3D 數位孿生視窗"></div>
+
+  <!-- HUD Overlay -->
+  <div class="hud-root">
+    <!-- Top Header Bar -->
+    <header class="hud-topbar glass-panel">
+      <div class="brand-group">
+        <span class="brand-badge">FX3U</span>
+        <div class="brand-text">
+          <h1>機電整合丙級第二題 — 3D 數位孿生</h1>
+          <span class="brand-sub">顏色辨別與姿勢調整工作站（虛實同動 / 獨立模擬）</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <!-- Mode Switcher -->
+        <div class="segmented-control" role="tablist" aria-label="運作模式切換">
+          <button id="btn-mode-live" class="seg-btn" type="button" data-mode="live">虛實同動 (PLC)</button>
+          <button id="btn-mode-sim" class="seg-btn" type="button" data-mode="sim">獨立模擬</button>
+        </div>
+
+        <!-- Connection / State Badge -->
+        <div id="conn-badge" class="status-pill status-sim">
+          <span class="status-dot"></span>
+          <span id="conn-label">獨立模擬模式</span>
+        </div>
+
+        <!-- Camera Presets -->
+        <div class="camera-presets" aria-label="鏡頭視角">
+          <button class="cam-btn active" type="button" data-cam="overview">全景</button>
+          <button class="cam-btn" type="button" data-cam="feed">進料區</button>
+          <button class="cam-btn" type="button" data-cam="gripper">夾爪特寫</button>
+          <button class="cam-btn" type="button" data-cam="top">俯視</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Floating Columns -->
+    <div class="hud-columns">
+      <!-- Left Column: Telemetry & Status -->
+      <aside class="hud-panel hud-left glass-panel">
+        <!-- Active Step Banner -->
+        <section class="card-section">
+          <div class="section-header">
+            <span class="section-title">目前步進與機構狀態</span>
+            <span id="home-badge" class="mini-badge badge-ok">原點就緒</span>
+          </div>
+          <div id="step-banner" class="step-banner">
+            <span id="step-id" class="step-id-chip">IDLE</span>
+            <span id="step-name" class="step-name-text">待機（位於機械原點）</span>
+          </div>
+        </section>
+
+        <!-- 3-Color Signal Tower Lamps -->
+        <section class="card-section">
+          <div class="section-header">
+            <span class="section-title">三色塔燈狀態</span>
+            <span class="section-hint">Y15 / Y16 / Y17</span>
+          </div>
+          <div class="lamp-row">
+            <div id="lamp-rl" class="lamp-badge lamp-red">
+              <span class="lamp-orb"></span>
+              <span>RL 運轉</span>
+            </div>
+            <div id="lamp-yl" class="lamp-badge lamp-yellow">
+              <span class="lamp-orb"></span>
+              <span>YL 復歸</span>
+            </div>
+            <div id="lamp-gl" class="lamp-badge lamp-green on">
+              <span class="lamp-orb"></span>
+              <span>GL 待機</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Workpiece Color & Posture -->
+        <section class="card-section">
+          <div class="section-header">
+            <span class="section-title">進料工件辨識</span>
+            <span class="section-hint">s0 / s1 / s2</span>
+          </div>
+          <div class="workpiece-grid">
+            <div id="wp-color-card" class="wp-card">
+              <span class="wp-label">顏色 (X12 s2)</span>
+              <div class="wp-value-row">
+                <span id="wp-color-dot" class="wp-color-dot none"></span>
+                <span id="wp-color-text" class="wp-value">無料</span>
+              </div>
+            </div>
+            <div id="wp-posture-card" class="wp-card">
+              <span class="wp-label">姿勢 (X11 s1)</span>
+              <div class="wp-value-row">
+                <span id="wp-posture-icon" class="wp-posture-icon">—</span>
+                <span id="wp-posture-text" class="wp-value">未偵測</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Production Counters -->
+        <section class="card-section">
+          <div class="section-header">
+            <span class="section-title">排料計數統計</span>
+            <button id="btn-reset-counts" class="link-btn" type="button">歸零</button>
+          </div>
+          <div class="counter-grid">
+            <div class="counter-box counter-red">
+              <span class="counter-label">紅料</span>
+              <span id="count-red" class="counter-val">0</span>
+            </div>
+            <div class="counter-box counter-black">
+              <span class="counter-label">黑料</span>
+              <span id="count-black" class="counter-val">0</span>
+            </div>
+            <div class="counter-box counter-total">
+              <span class="counter-label">總計</span>
+              <span id="count-total" class="counter-val">0</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Compact I/O Live Matrix -->
+        <section class="card-section io-section">
+          <div class="section-header">
+            <span class="section-title">即時 I/O 監控</span>
+            <button id="btn-toggle-io" class="link-btn" type="button">收合</button>
+          </div>
+          <div id="io-matrix-body" class="io-matrix-body">
+            <div class="io-group">
+              <div class="io-group-label">輸入 X0–X17</div>
+              <div id="io-x-grid" class="io-grid"></div>
+            </div>
+            <div class="io-group">
+              <div class="io-group-label">輸出 Y0–Y17</div>
+              <div id="io-y-grid" class="io-grid"></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Right Column: Simulation & Machine Controls -->
+      <aside class="hud-panel hud-right glass-panel">
+        <!-- Place Workpiece -->
+        <section class="card-section">
+          <div class="section-header">
+            <span class="section-title">進料座放置工件</span>
+            <button id="btn-clear-part" class="link-btn" type="button">清除料件</button>
+          </div>
+          <div class="part-btn-grid">
+            <button class="ctrl-btn part-red" type="button" data-place="red-up">
+              <span class="btn-dot red"></span>
+              <span>紅料・開口朝上</span>
+            </button>
+            <button class="ctrl-btn part-red" type="button" data-place="red-down">
+              <span class="btn-dot red hollow"></span>
+              <span>紅料・開口朝下</span>
+            </button>
+            <button class="ctrl-btn part-black" type="button" data-place="black-up">
+              <span class="btn-dot black"></span>
+              <span>黑料・開口朝上</span>
+            </button>
+            <button class="ctrl-btn part-black" type="button" data-place="black-down">
+              <span class="btn-dot black hollow"></span>
+              <span>黑料・開口朝下</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Cycle / Action Controls -->
+        <section class="card-section">
+          <div class="section-header">
+            <span class="section-title">流程控制操作</span>
+            <span id="authority-hint" class="section-hint">獨立模擬</span>
+          </div>
+          <div class="action-btn-grid">
+            <button id="btn-single-cycle" class="ctrl-btn primary" type="button">▶ 單一循環</button>
+            <button id="btn-cont-cycle" class="ctrl-btn primary" type="button">🔁 連續循環</button>
+            <button id="btn-flip-only" class="ctrl-btn secondary" type="button">🔄 翻料功能</button>
+            <button id="btn-home-return" class="ctrl-btn warning" type="button">🏠 原點復歸</button>
+            <button id="btn-stop-work" class="ctrl-btn neutral span-2" type="button">⏹ 停止運轉</button>
+          </div>
+        </section>
+
+        <!-- Emergency Stop -->
+        <section class="card-section">
+          <button id="btn-ems" class="ems-btn" type="button">
+            <span class="ems-icon">⛔</span>
+            <span id="ems-btn-label">緊急停止 (EMS)</span>
+          </button>
+          <p class="ems-note">急停時切斷移動動力，保留 Y3 夾爪夾持與 Y5 真空吸取防止掉料。</p>
+        </section>
+
+        <!-- Activity Log -->
+        <section class="card-section log-section">
+          <div class="section-header">
+            <span class="section-title">動作紀錄</span>
+            <button id="btn-clear-log" class="link-btn" type="button">清除</button>
+          </div>
+          <ul id="event-log" class="event-log"></ul>
+        </section>
+      </aside>
+    </div>
+
+    <!-- Bottom Hint -->
+    <footer class="hud-footer">
+      <span>滑鼠左鍵旋轉視角・右鍵平移・滾輪縮放</span>
+    </footer>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

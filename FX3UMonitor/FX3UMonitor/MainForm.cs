@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using FX3UMonitor.Controls;
+using FX3UMonitor.DigitalTwin;
 using FX3UMonitor.Plc;
 using FX3UMonitor.Question2;
 
@@ -21,6 +23,7 @@ public sealed class MainForm : Form
     private readonly Fx3uPlcClient _realPlcClient = new();
     private readonly SimulatedFx3uPlcTransport _simPlcClient = new();
     private readonly Station2Controller _station2Controller = new();
+    private readonly DigitalTwinBridgeServer _digitalTwinServer = new();
     private readonly System.Windows.Forms.Timer _pollTimer = new();
     private readonly ToolTip _toolTip = new();
 
@@ -38,6 +41,7 @@ public sealed class MainForm : Form
     private Button _btnConnect = null!;
     private Button _btnSimulate = null!;
     private Button _btnReadOnce = null!;
+    private Button _btnDigitalTwin = null!;
     private CheckBox _chkAutoPoll = null!;
     private Label _lblConnectionStatus = null!;
     private Station2Panel _station2Panel = null!;
@@ -50,7 +54,9 @@ public sealed class MainForm : Form
     {
         InitializeUi();
         InitializePlc();
+        InitializeDigitalTwin();
         RefreshAvailablePorts();
+        BroadcastDigitalTwinState();
     }
 
     private void InitializePlc()
@@ -58,17 +64,33 @@ public sealed class MainForm : Form
         _realPlcClient.CommunicationLogged += OnPlcCommunicationLogged;
         _simPlcClient.CommunicationLogged += OnPlcCommunicationLogged;
         _station2Controller.StatusLogged += msg => OnPlcCommunicationLogged("ST2", msg);
+        _station2Controller.StateChanged += OnStation2StateChanged;
 
         _pollTimer.Interval = PollIntervalMs;
         _pollTimer.Tick += async (_, _) => await PollPlcStatesAsync();
+    }
+
+    private void InitializeDigitalTwin()
+    {
+        _digitalTwinServer.ServerLogged += msg => OnPlcCommunicationLogged("3D", msg);
+        _digitalTwinServer.CommandReceived += OnDigitalTwinCommandReceived;
+
+        try
+        {
+            _digitalTwinServer.Start();
+        }
+        catch (Exception ex)
+        {
+            OnPlcCommunicationLogged("3D", $"3D 數位孿生伺服器無法啟動（Port {_digitalTwinServer.Port} 可能已被佔用）：{ex.Message}");
+        }
     }
 
     private void InitializeUi()
     {
         Text = "機丙機台監控系統 - 三菱 PLC FX3U（I/O 監控 & 第二題顏色辨別與姿勢調整）";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(1160, 820);
-        Size = new Size(1220, 860);
+        MinimumSize = new Size(1240, 820);
+        Size = new Size(1280, 860);
         BackColor = Color.FromArgb(245, 247, 250);
         Font = new Font("Microsoft JhengHei UI", 9.5f);
 
@@ -201,16 +223,29 @@ public sealed class MainForm : Form
             Text = "單次讀取",
             Width = 82,
             Height = 29,
-            Margin = new Padding(0, 4, 10, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
         _btnReadOnce.Click += async (_, _) => await PollPlcStatesAsync();
+
+        _btnDigitalTwin = new Button
+        {
+            Text = "🌐 3D 數位孿生",
+            Width = 118,
+            Height = 29,
+            BackColor = Color.FromArgb(13, 148, 136),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(0, 4, 10, 0)
+        };
+        _btnDigitalTwin.FlatAppearance.BorderSize = 0;
+        _btnDigitalTwin.Click += OnDigitalTwinButtonClick;
 
         _chkAutoPoll = new CheckBox
         {
             Text = $"自動輪詢 ({PollIntervalMs}ms)",
             Checked = true,
             AutoSize = true,
-            Margin = new Padding(0, 8, 12, 0)
+            Margin = new Padding(0, 8, 10, 0)
         };
         _chkAutoPoll.CheckedChanged += (_, _) =>
         {
@@ -225,7 +260,7 @@ public sealed class MainForm : Form
             Text = "參數：9600, 7, Even, 1",
             AutoSize = true,
             ForeColor = Color.FromArgb(71, 85, 105),
-            Margin = new Padding(0, 9, 12, 0)
+            Margin = new Padding(0, 9, 10, 0)
         };
 
         _lblConnectionStatus = new Label
@@ -245,6 +280,7 @@ public sealed class MainForm : Form
             _btnConnect,
             _btnSimulate,
             _btnReadOnce,
+            _btnDigitalTwin,
             _chkAutoPoll,
             lblParams,
             _lblConnectionStatus
@@ -504,6 +540,7 @@ public sealed class MainForm : Form
 
             var snapshot = new Station2IoSnapshot(xStates, yStates);
             await _station2Controller.ProcessIoSnapshotAsync(snapshot);
+            BroadcastDigitalTwinState(xStates, yStates);
         }
         catch (Exception ex)
         {
@@ -538,6 +575,7 @@ public sealed class MainForm : Form
 
             bool[] latestY = await transport.ReadYAsync();
             ApplyYStates(latestY);
+            BroadcastDigitalTwinState(_currentXStates, latestY);
         }
         catch (Exception ex)
         {
@@ -605,6 +643,173 @@ public sealed class MainForm : Form
         {
             btn.Enabled = connected;
         }
+
+        BroadcastDigitalTwinState();
+    }
+
+    private void OnDigitalTwinButtonClick(object? sender, EventArgs e)
+    {
+        try
+        {
+            if (!_digitalTwinServer.IsRunning)
+            {
+                _digitalTwinServer.Start();
+            }
+
+            Process.Start(new ProcessStartInfo(_digitalTwinServer.BaseUrl)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            AppendLog("3D", $"開啟 3D 數位孿生瀏覽器失敗：{ex.Message}");
+            MessageBox.Show(this, $"無法開啟 3D 數位孿生頁面（{_digitalTwinServer.BaseUrl}）：\r\n{ex.Message}", "3D 數位孿生", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void OnStation2StateChanged()
+    {
+        BroadcastDigitalTwinState();
+    }
+
+    private void BroadcastDigitalTwinState(bool[]? xOverride = null, bool[]? yOverride = null)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        IFx3uPlcTransport? transport = _activeTransport;
+        bool connected = transport is { IsConnected: true };
+        string label = connected ? transport!.ConnectionLabel : "未連線";
+        bool isSimulated = ReferenceEquals(transport, _simPlcClient) && _simPlcClient.IsConnected;
+
+        var state = DigitalTwinStateSnapshot.FromController(
+            _station2Controller,
+            connected: connected,
+            connectionLabel: label,
+            isSimulated: isSimulated,
+            currentX: xOverride,
+            currentY: yOverride);
+
+        _digitalTwinServer.BroadcastState(state);
+    }
+
+    private void OnDigitalTwinCommandReceived(DigitalTwinCommand command)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            BeginInvoke(() => _ = HandleDigitalTwinCommandAsync(command));
+        }
+        else
+        {
+            _ = HandleDigitalTwinCommandAsync(command);
+        }
+    }
+
+    private async Task HandleDigitalTwinCommandAsync(DigitalTwinCommand command)
+    {
+        try
+        {
+            switch (command.Action.ToLowerInvariant())
+            {
+                case "placepart":
+                    if (ReferenceEquals(_activeTransport, _simPlcClient) && _simPlcClient.IsConnected)
+                    {
+                        bool isRed = command.IsRed ?? !string.Equals(command.Color, "black", StringComparison.OrdinalIgnoreCase);
+                        bool openingUp = command.OpeningUp ?? !string.Equals(command.Posture, "down", StringComparison.OrdinalIgnoreCase);
+                        _simPlcClient.PlaceWorkpiece(isRed, openingUp);
+                        await PollPlcStatesAsync();
+                    }
+                    else
+                    {
+                        AppendLog("3D", "略過瀏覽器放料指令：僅在「離線模擬」連線時可用。");
+                    }
+                    break;
+
+                case "clearpart":
+                    if (ReferenceEquals(_activeTransport, _simPlcClient) && _simPlcClient.IsConnected)
+                    {
+                        _simPlcClient.ClearWorkpiece();
+                        await PollPlcStatesAsync();
+                    }
+                    else
+                    {
+                        AppendLog("3D", "略過瀏覽器清料指令：僅在「離線模擬」連線時可用。");
+                    }
+                    break;
+
+                case "startwork":
+                    if (_station2Controller.Authority != ControlAuthority.PcTakeover)
+                    {
+                        AppendLog("3D", "略過瀏覽器啟動指令：請先切換至「上位機接管控制模式」。");
+                        return;
+                    }
+
+                    PanelWorkMode mode = ParsePanelWorkMode(command.Mode);
+                    _ = _station2Controller.StartWorkModeAsync(mode);
+                    break;
+
+                case "stopwork":
+                    _station2Controller.StopSequence();
+                    break;
+
+                case "homereturn":
+                    if (_station2Controller.Authority != ControlAuthority.PcTakeover)
+                    {
+                        AppendLog("3D", "略過瀏覽器原點復歸指令：請先切換至「上位機接管控制模式」。");
+                        return;
+                    }
+
+                    _ = _station2Controller.StartHomeReturnAsync();
+                    break;
+
+                case "emstrigger":
+                    await _station2Controller.TriggerSoftwareEmergencyStopAsync();
+                    break;
+
+                case "emsrelease":
+                    _station2Controller.ReleaseSoftwareEmergencyStop();
+                    break;
+
+                case "resetcounters":
+                    _station2Controller.ResetCounters();
+                    break;
+
+                default:
+                    AppendLog("3D", $"收到未支援的瀏覽器指令：{command.Action}");
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog("3D", $"執行瀏覽器指令 ({command.Action}) 失敗：{ex.Message}");
+        }
+        finally
+        {
+            BroadcastDigitalTwinState();
+        }
+    }
+
+    private static PanelWorkMode ParsePanelWorkMode(string? mode)
+    {
+        if (string.IsNullOrWhiteSpace(mode))
+        {
+            return PanelWorkMode.SingleCycle;
+        }
+
+        return mode.Trim().ToLowerInvariant() switch
+        {
+            "continuouscycle" or "continuous" => PanelWorkMode.ContinuousCycle,
+            "fliponly" or "flip" => PanelWorkMode.FlipOnly,
+            _ => PanelWorkMode.SingleCycle
+        };
     }
 
     private void OnPlcCommunicationLogged(string direction, string message)
@@ -640,6 +845,9 @@ public sealed class MainForm : Form
         _pollTimer.Stop();
         _pollTimer.Dispose();
         _toolTip.Dispose();
+        _station2Controller.StateChanged -= OnStation2StateChanged;
+        _digitalTwinServer.CommandReceived -= OnDigitalTwinCommandReceived;
+        _digitalTwinServer.Dispose();
         _station2Controller.Dispose();
         _realPlcClient.CommunicationLogged -= OnPlcCommunicationLogged;
         _simPlcClient.CommunicationLogged -= OnPlcCommunicationLogged;
