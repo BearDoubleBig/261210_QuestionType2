@@ -770,14 +770,14 @@ class DigitalTwinApp {
     this._bindEvents();
     this.sourceTracker = new SourceCodeTracker();
 
-    // Auto-select mode: if served by C# DigitalTwinBridgeServer on port 5088, default to Live PLC;
-    // otherwise default to Standalone Simulation so offline browser preview has zero WS errors.
+    // Auto-select mode: if served over HTTP/HTTPS (e.g. C# Web Server on localhost or LAN HTTPS), default to Live PLC;
+    // otherwise (file:// preview) default to Standalone Simulation so offline browser preview has zero WS errors.
     const params = new URLSearchParams(window.location.search);
     const requestedMode = params.get('mode');
-    const isCSharpBridge = window.location.port === '5088';
+    const isServedByWebServer = window.location.protocol === 'http:' || window.location.protocol === 'https:';
     const initialMode = requestedMode === 'live' || requestedMode === 'sim'
       ? requestedMode
-      : (isCSharpBridge ? 'live' : 'sim');
+      : (isServedByWebServer ? 'live' : 'sim');
 
     this.setMode(initialMode);
   }
@@ -919,18 +919,16 @@ class DigitalTwinApp {
       this.renderState(this.simulator.getSnapshot());
     } else {
       this.el.authorityHint.textContent = 'PLC 虛實同動';
-      this._setConnBadge('status-offline', '連線 ws://localhost:5088/ws...');
-      this.appendLog('已切換至「虛實同動模式」，嘗試連線 C# Bridge...', 'info');
+      this._setConnBadge('status-offline', `連線 ${this._getWsUrl()}...`);
+      this.appendLog('已切換至「虛實同動模式」，嘗試連線 Web Server...', 'info');
       this._connectWs();
     }
   }
 
   _getWsUrl() {
     if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
-      if (window.location.port === '5088') {
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        return `${wsProto}//${window.location.host}/ws`;
-      }
+      const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${wsProto}//${window.location.host}/ws`;
     }
     return 'ws://localhost:5088/ws';
   }

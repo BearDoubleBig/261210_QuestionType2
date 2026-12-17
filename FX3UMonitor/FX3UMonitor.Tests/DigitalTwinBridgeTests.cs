@@ -309,4 +309,68 @@ public sealed class DigitalTwinBridgeTests
 
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
     }
+
+    [Fact]
+    public async Task HttpsServer_ServesApiServerInfo_AndSupportsWssWebSocket()
+    {
+        int httpPort = GetFreePort();
+        int httpsPort = GetFreePort();
+        while (httpsPort == httpPort)
+        {
+            httpsPort = GetFreePort();
+        }
+
+        string tempCertPath = Path.Combine(Path.GetTempPath(), $"fx3u_test_cert_{Guid.NewGuid():N}.pfx");
+        try
+        {
+            using var server = new DigitalTwinBridgeServer(
+                port: httpPort,
+                httpsPort: httpsPort,
+                enableHttps: true,
+                allowRemoteConnections: true,
+                certificatePath: tempCertPath);
+            server.Start();
+
+            Assert.True(server.IsRunning);
+            Assert.False(string.IsNullOrWhiteSpace(server.CertificateThumbprint));
+            Assert.Contains(server.GetAccessibleUrls("vision.html"), u => u.StartsWith($"https://localhost:{httpsPort}/vision.html", StringComparison.OrdinalIgnoreCase));
+
+            using var handler = new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+            };
+            using var httpsClient = new HttpClient(handler) { BaseAddress = new Uri(server.HttpsBaseUrl) };
+
+            using HttpResponseMessage infoResp = await httpsClient.GetAsync("/api/server-info");
+            Assert.Equal(HttpStatusCode.OK, infoResp.StatusCode);
+            string infoJson = await infoResp.Content.ReadAsStringAsync();
+            using (JsonDocument doc = JsonDocument.Parse(infoJson))
+            {
+                Assert.True(doc.RootElement.GetProperty("httpsEnabled").GetBoolean());
+                Assert.True(doc.RootElement.GetProperty("allowRemoteConnections").GetBoolean());
+                Assert.Equal(httpsPort, doc.RootElement.GetProperty("httpsPort").GetInt32());
+            }
+
+            // 驗證加密 WSS WebSocket 連線
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var wss = new ClientWebSocket();
+            wss.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+            await wss.ConnectAsync(new Uri($"wss://localhost:{httpsPort}/ws"), cts.Token);
+
+            string initial = await ReceiveWebSocketTextAsync(wss, cts.Token);
+            using (JsonDocument doc = JsonDocument.Parse(initial))
+            {
+                Assert.Equal("state", doc.RootElement.GetProperty("type").GetString());
+            }
+
+            await wss.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
+        }
+        finally
+        {
+            if (File.Exists(tempCertPath))
+            {
+                File.Delete(tempCertPath);
+            }
+        }
+    }
 }

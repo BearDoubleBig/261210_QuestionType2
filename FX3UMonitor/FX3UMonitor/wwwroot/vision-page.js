@@ -62,10 +62,10 @@ class VisionWorkstationApp {
 
     const params = new URLSearchParams(window.location.search);
     const reqMode = params.get('mode');
-    const isCSharpBridge = window.location.port === '5088';
+    const isServedByWebServer = window.location.protocol === 'http:' || window.location.protocol === 'https:';
     const initialMode = reqMode === 'live' || reqMode === 'sim'
       ? reqMode
-      : (isCSharpBridge ? 'live' : 'sim');
+      : (isServedByWebServer ? 'live' : 'sim');
 
     this.setMode(initialMode);
   }
@@ -150,7 +150,7 @@ class VisionWorkstationApp {
       this._renderTowerLamps(this.simLamps);
       this.appendLog('已切換至「獨立模擬模式」', 'info');
     } else {
-      this._setConnBadge('status-offline', '連線 ws://localhost:5088/ws...');
+      this._setConnBadge('status-offline', `連線 ${this._getWsUrl()}...`);
       this.el.authorityPill.className = 'state-pill pill-idle';
       this.el.authorityPill.textContent = '連線中...';
       this.appendLog('已切換至「虛實同動 (PLC) 模式」', 'info');
@@ -159,7 +159,7 @@ class VisionWorkstationApp {
   }
 
   _getWsUrl() {
-    if ((window.location.protocol === 'http:' || window.location.protocol === 'https:') && window.location.port === '5088') {
+    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       return `${proto}//${window.location.host}/ws`;
     }

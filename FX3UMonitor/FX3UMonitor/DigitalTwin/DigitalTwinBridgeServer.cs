@@ -1,10 +1,15 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.WebSockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FX3UMonitor.Question2;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 
 namespace FX3UMonitor.DigitalTwin;
 
@@ -34,7 +39,7 @@ public sealed record DigitalTwinVisionState(
     string LampAction);
 
 /// <summary>
-/// 3D 數位孿生（虛實同動）即時狀態快照，序列化後透過 WebSocket (/ws) 與 HTTP (/api/state) 傳送至瀏覽器。
+/// 3D 數位孿生（虛實同動）即時狀態快照，序列化後透過 WebSocket (/ws) 與 HTTP/HTTPS (/api/state) 傳送至瀏覽器。
 /// </summary>
 public sealed record DigitalTwinStateSnapshot(
     string Type,
@@ -152,7 +157,7 @@ public sealed record DigitalTwinStateSnapshot(
 }
 
 /// <summary>
-/// 由瀏覽器 3D 數位孿生頁面透過 WebSocket 傳入的控制指令。
+/// 由瀏覽器 3D 數位孿生或 AI 視覺頁面透過 WebSocket 傳入的控制指令。
 /// </summary>
 public sealed record DigitalTwinCommand(
     string Action,
@@ -166,12 +171,14 @@ public sealed record DigitalTwinCommand(
     string? Authority = null);
 
 /// <summary>
-/// 輕量級本機 HTTP + WebSocket 橋接伺服器（純 .NET 內建 HttpListener，零額外 NuGet 套件）。
-/// 提供 wwwroot 靜態網頁、GET /api/state 即時狀態與 /ws WebSocket 雙向虛實同動通訊。
+/// 內建 Kestrel Web Server（純 .NET 內建 Microsoft.AspNetCore.App，無需系統管理員權限）。
+/// 支援 HTTP + HTTPS (TLS 自簽憑證)、區域網路遠端連線 (0.0.0.0)、靜態網頁 (wwwroot)、
+/// GET /api/state、GET /api/server-info 與 /ws (ws:// 與 wss://) 雙向虛實同動通訊。
 /// </summary>
 public sealed class DigitalTwinBridgeServer : IDisposable
 {
-    private const int DefaultPort = 5088;
+    public const int DefaultPort = 5088;
+    public const int DefaultHttpsPort = 5443;
     private const int MaxIncomingMessageBytes = 64 * 1024;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -198,29 +205,49 @@ public sealed class DigitalTwinBridgeServer : IDisposable
     private readonly string _webRootFullPath;
     private readonly ConcurrentDictionary<Guid, WebSocketClient> _clients = new();
     private readonly object _stateSync = new();
+    private readonly object _lifecycleSync = new();
 
-    private HttpListener? _listener;
-    private CancellationTokenSource? _cts;
-    private Task? _acceptLoopTask;
+    private WebApplication? _app;
+    private X509Certificate2? _httpsCertificate;
+    private string? _customCertPath;
     private string _latestStateJson;
     private bool _disposed;
 
-    public int Port { get; }
+    public int Port { get; private set; }
+    public int HttpsPort { get; private set; }
+    public bool EnableHttps { get; private set; }
+    public bool AllowRemoteConnections { get; private set; }
+
     public string BaseUrl => $"http://localhost:{Port}/";
-    public bool IsRunning => _listener is { IsListening: true };
+    public string HttpsBaseUrl => $"https://localhost:{HttpsPort}/";
+    public string PreferredUrl => EnableHttps ? HttpsBaseUrl : BaseUrl;
+    public bool IsRunning => _app is not null;
     public int ConnectedClientCount => _clients.Count;
+    public string? CertificateThumbprint => _httpsCertificate?.Thumbprint;
+    public string CertificateFilePath => string.IsNullOrWhiteSpace(_customCertPath)
+        ? SelfSignedCertificateProvider.DefaultCertificatePath
+        : _customCertPath;
 
     public event Action<DigitalTwinCommand>? CommandReceived;
     public event Action<string>? ServerLogged;
+    public event Action? StatusChanged;
 
-    public DigitalTwinBridgeServer(int port = DefaultPort, string? webRootPath = null)
+    public DigitalTwinBridgeServer(
+        int port = DefaultPort,
+        string? webRootPath = null,
+        int httpsPort = DefaultHttpsPort,
+        bool enableHttps = false,
+        bool allowRemoteConnections = false,
+        string? certificatePath = null)
     {
-        if (port is <= 0 or > 65535)
-        {
-            throw new ArgumentOutOfRangeException(nameof(port));
-        }
+        ValidatePorts(port, httpsPort, enableHttps);
 
         Port = port;
+        HttpsPort = httpsPort;
+        EnableHttps = enableHttps;
+        AllowRemoteConnections = allowRemoteConnections;
+        _customCertPath = certificatePath;
+
         string root = string.IsNullOrWhiteSpace(webRootPath)
             ? Path.Combine(AppContext.BaseDirectory, "wwwroot")
             : webRootPath;
@@ -241,50 +268,181 @@ public sealed class DigitalTwinBridgeServer : IDisposable
         }
     }
 
+    /// <summary>
+    /// 更新 Web Server 埠號、HTTPS 與區網連線設定；若伺服器正在執行中會自動安全重啟。
+    /// </summary>
+    public void Configure(
+        int httpPort,
+        int httpsPort,
+        bool enableHttps,
+        bool allowRemoteConnections,
+        string? certificatePath = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ValidatePorts(httpPort, httpsPort, enableHttps);
+
+        bool wasRunning = IsRunning;
+        if (wasRunning)
+        {
+            Stop();
+        }
+
+        Port = httpPort;
+        HttpsPort = httpsPort;
+        EnableHttps = enableHttps;
+        AllowRemoteConnections = allowRemoteConnections;
+        if (certificatePath is not null)
+        {
+            _customCertPath = certificatePath;
+        }
+
+        if (wasRunning)
+        {
+            Start();
+        }
+        else
+        {
+            StatusChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// 強制重新產生包含目前所有本機 LAN IP 的自簽 HTTPS 憑證；若伺服器正在執行中會自動重啟套用。
+    /// </summary>
+    public void RegenerateCertificate()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        bool wasRunning = IsRunning;
+        if (wasRunning)
+        {
+            Stop();
+        }
+
+        using X509Certificate2 cert = SelfSignedCertificateProvider.GetOrCreateCertificate(CertificateFilePath, forceRegenerate: true);
+        Log($"已重新產生 HTTPS 自簽憑證（Thumbprint: {cert.Thumbprint}）");
+
+        if (wasRunning)
+        {
+            Start();
+        }
+        else
+        {
+            StatusChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// 取得目前所有可連線的 URL（包含 localhost 與所有啟用中的區域網路 IPv4）。
+    /// </summary>
+    public IReadOnlyList<string> GetAccessibleUrls(string? relativePath = null)
+    {
+        string suffix = string.IsNullOrWhiteSpace(relativePath) ? string.Empty : relativePath.TrimStart('/');
+        var urls = new List<string>();
+
+        if (EnableHttps)
+        {
+            urls.Add($"https://localhost:{HttpsPort}/{suffix}");
+        }
+        urls.Add($"http://localhost:{Port}/{suffix}");
+
+        if (AllowRemoteConnections)
+        {
+            foreach (IPAddress ip in SelfSignedCertificateProvider.GetLocalLanIpv4Addresses())
+            {
+                if (EnableHttps)
+                {
+                    urls.Add($"https://{ip}:{HttpsPort}/{suffix}");
+                }
+                urls.Add($"http://{ip}:{Port}/{suffix}");
+            }
+        }
+
+        return urls;
+    }
+
     public void Start()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (IsRunning)
+
+        lock (_lifecycleSync)
         {
-            return;
+            if (_app is not null)
+            {
+                return;
+            }
+
+            X509Certificate2? cert = null;
+            WebApplication? app = null;
+
+            try
+            {
+                if (EnableHttps)
+                {
+                    cert = SelfSignedCertificateProvider.GetOrCreateCertificate(CertificateFilePath);
+                }
+
+                WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+                builder.Logging.ClearProviders();
+
+                IPAddress bindAddress = AllowRemoteConnections ? IPAddress.Any : IPAddress.Loopback;
+                builder.WebHost.ConfigureKestrel(kestrel =>
+                {
+                    kestrel.AddServerHeader = false;
+                    kestrel.Listen(bindAddress, Port);
+
+                    if (EnableHttps && cert is not null)
+                    {
+                        kestrel.Listen(bindAddress, HttpsPort, listenOptions =>
+                        {
+                            listenOptions.UseHttps(cert);
+                        });
+                    }
+                });
+
+                app = builder.Build();
+                app.UseWebSockets(new WebSocketOptions
+                {
+                    KeepAliveInterval = TimeSpan.FromSeconds(20)
+                });
+
+                app.Run(HandleRequestAsync);
+                app.StartAsync().GetAwaiter().GetResult();
+
+                _httpsCertificate = cert;
+                _app = app;
+
+                string scopeLabel = AllowRemoteConnections ? "本機 + 區域網路 (0.0.0.0)" : "僅本機 (127.0.0.1)";
+                if (EnableHttps)
+                {
+                    Log($"Web Server 已啟動 [{scopeLabel}]：HTTP {BaseUrl} | HTTPS {HttpsBaseUrl}");
+                }
+                else
+                {
+                    Log($"Web Server 已啟動 [{scopeLabel}]：HTTP {BaseUrl}");
+                }
+            }
+            catch
+            {
+                try { app?.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch { }
+                cert?.Dispose();
+                throw;
+            }
         }
 
-        var listener = new HttpListener();
-        listener.Prefixes.Add(BaseUrl);
-        listener.Start();
-
-        _listener = listener;
-        _cts = new CancellationTokenSource();
-        _acceptLoopTask = Task.Run(() => AcceptLoopAsync(listener, _cts.Token));
-        Log($"3D 數位孿生橋接伺服器已啟動：{BaseUrl}（WebSocket: ws://localhost:{Port}/ws）");
+        StatusChanged?.Invoke();
     }
 
     public void Stop()
     {
-        CancellationTokenSource? cts = _cts;
-        HttpListener? listener = _listener;
-        _cts = null;
-        _listener = null;
+        WebApplication? appToStop;
+        X509Certificate2? certToDispose;
 
-        if (cts is not null)
+        lock (_lifecycleSync)
         {
-            try { cts.Cancel(); } catch { }
-        }
-
-        if (listener is not null)
-        {
-            try
-            {
-                if (listener.IsListening)
-                {
-                    listener.Stop();
-                }
-                listener.Close();
-            }
-            catch
-            {
-                // 忽略關閉時的競態例外
-            }
+            appToStop = _app;
+            certToDispose = _httpsCertificate;
+            _app = null;
+            _httpsCertificate = null;
         }
 
         foreach (var pair in _clients.ToArray())
@@ -295,7 +453,32 @@ public sealed class DigitalTwinBridgeServer : IDisposable
             }
         }
 
-        cts?.Dispose();
+        if (appToStop is not null)
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                appToStop.StopAsync(cts.Token).GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // 忽略關閉逾時或中斷例外
+            }
+
+            try
+            {
+                appToStop.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // 忽略釋放例外
+            }
+
+            Log("Web Server 已停止");
+        }
+
+        certToDispose?.Dispose();
+        StatusChanged?.Invoke();
     }
 
     /// <summary>
@@ -342,38 +525,11 @@ public sealed class DigitalTwinBridgeServer : IDisposable
         await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
-    private async Task AcceptLoopAsync(HttpListener listener, CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested && listener.IsListening)
-        {
-            HttpListenerContext context;
-            try
-            {
-                context = await listener.GetContextAsync().ConfigureAwait(false);
-            }
-            catch (HttpListenerException)
-            {
-                break;
-            }
-            catch (ObjectDisposedException)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                Log($"HTTP 監聽例外：{ex.Message}");
-                continue;
-            }
-
-            _ = Task.Run(() => HandleContextAsync(context, ct), CancellationToken.None);
-        }
-    }
-
-    private async Task HandleContextAsync(HttpListenerContext context, CancellationToken ct)
+    private async Task HandleRequestAsync(HttpContext context)
     {
         try
         {
-            string rawPath = context.Request.Url?.AbsolutePath ?? "/";
+            string rawPath = context.Request.Path.Value ?? "/";
             string normalizedPath = rawPath.TrimEnd('/');
             if (string.IsNullOrEmpty(normalizedPath))
             {
@@ -382,21 +538,21 @@ public sealed class DigitalTwinBridgeServer : IDisposable
 
             if (string.Equals(normalizedPath, "/ws", StringComparison.OrdinalIgnoreCase))
             {
-                if (!context.Request.IsWebSocketRequest)
+                if (!context.WebSockets.IsWebSocketRequest)
                 {
-                    await WriteTextResponseAsync(context.Response, HttpStatusCode.BadRequest, "WebSocket upgrade required.").ConfigureAwait(false);
+                    await WriteTextResponseAsync(context.Response, StatusCodes.Status400BadRequest, "WebSocket upgrade required.").ConfigureAwait(false);
                     return;
                 }
 
-                await HandleWebSocketAsync(context, ct).ConfigureAwait(false);
+                await HandleWebSocketAsync(context).ConfigureAwait(false);
                 return;
             }
 
             if (string.Equals(normalizedPath, "/api/state", StringComparison.OrdinalIgnoreCase))
             {
-                if (!string.Equals(context.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                if (!HttpMethods.IsGet(context.Request.Method))
                 {
-                    await WriteTextResponseAsync(context.Response, HttpStatusCode.MethodNotAllowed, "Method not allowed.").ConfigureAwait(false);
+                    await WriteTextResponseAsync(context.Response, StatusCodes.Status405MethodNotAllowed, "Method not allowed.").ConfigureAwait(false);
                     return;
                 }
 
@@ -406,9 +562,9 @@ public sealed class DigitalTwinBridgeServer : IDisposable
 
             if (string.Equals(normalizedPath, "/api/source", StringComparison.OrdinalIgnoreCase))
             {
-                if (!string.Equals(context.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                if (!HttpMethods.IsGet(context.Request.Method))
                 {
-                    await WriteTextResponseAsync(context.Response, HttpStatusCode.MethodNotAllowed, "Method not allowed.").ConfigureAwait(false);
+                    await WriteTextResponseAsync(context.Response, StatusCodes.Status405MethodNotAllowed, "Method not allowed.").ConfigureAwait(false);
                     return;
                 }
 
@@ -416,30 +572,69 @@ public sealed class DigitalTwinBridgeServer : IDisposable
                 return;
             }
 
+            if (string.Equals(normalizedPath, "/api/server-info", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!HttpMethods.IsGet(context.Request.Method))
+                {
+                    await WriteTextResponseAsync(context.Response, StatusCodes.Status405MethodNotAllowed, "Method not allowed.").ConfigureAwait(false);
+                    return;
+                }
+
+                await HandleApiServerInfoAsync(context.Response).ConfigureAwait(false);
+                return;
+            }
+
             await HandleStaticFileAsync(context.Request, context.Response, rawPath).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException)
+        catch (OperationCanceledException)
         {
             // 用戶端主動中斷連線
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // 用戶端連線中斷
         }
         catch (Exception ex)
         {
             Log($"處理請求異常：{ex.Message}");
-            try
+            if (!context.Response.HasStarted)
             {
-                context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                context.Response.Close();
-            }
-            catch
-            {
-                // 忽略回應已關閉
+                context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             }
         }
     }
 
-    private async Task HandleApiSourceAsync(HttpListenerRequest request, HttpListenerResponse response)
+    private async Task HandleApiServerInfoAsync(HttpResponse response)
     {
-        string requested = request.QueryString["file"] ?? "Station2Controller.cs";
+        var info = new
+        {
+            isRunning = IsRunning,
+            httpPort = Port,
+            httpsPort = HttpsPort,
+            httpsEnabled = EnableHttps,
+            allowRemoteConnections = AllowRemoteConnections,
+            connectedClients = ConnectedClientCount,
+            certificateThumbprint = CertificateThumbprint,
+            urls = GetAccessibleUrls(),
+            visionUrls = GetAccessibleUrls("vision.html")
+        };
+
+        string json = JsonSerializer.Serialize(info, JsonOptions);
+        response.StatusCode = StatusCodes.Status200OK;
+        response.ContentType = "application/json; charset=utf-8";
+        response.Headers.CacheControl = "no-store";
+        response.Headers.AccessControlAllowOrigin = "*";
+        await response.WriteAsync(json, Encoding.UTF8).ConfigureAwait(false);
+    }
+
+    private async Task HandleApiSourceAsync(HttpRequest request, HttpResponse response)
+    {
+        string requested = request.Query["file"].ToString();
+        if (string.IsNullOrWhiteSpace(requested))
+        {
+            requested = "Station2Controller.cs";
+        }
+
         string? filePath = requested switch
         {
             "Station2Controller.cs" => Station2Controller.ControllerSourceFilePath,
@@ -449,44 +644,33 @@ public sealed class DigitalTwinBridgeServer : IDisposable
 
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
-            await WriteTextResponseAsync(response, HttpStatusCode.NotFound, "Source file not found.").ConfigureAwait(false);
+            await WriteTextResponseAsync(response, StatusCodes.Status404NotFound, "Source file not found.").ConfigureAwait(false);
             return;
         }
 
         string content = await File.ReadAllTextAsync(filePath, Encoding.UTF8).ConfigureAwait(false);
-        byte[] bytes = Encoding.UTF8.GetBytes(content);
-
-        response.StatusCode = (int)HttpStatusCode.OK;
+        response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = "text/plain; charset=utf-8";
-        response.Headers["Cache-Control"] = "no-store";
-        response.Headers["Access-Control-Allow-Origin"] = "*";
-        response.ContentLength64 = bytes.Length;
-
-        await response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
-        response.OutputStream.Close();
+        response.Headers.CacheControl = "no-store";
+        response.Headers.AccessControlAllowOrigin = "*";
+        await response.WriteAsync(content, Encoding.UTF8).ConfigureAwait(false);
     }
 
-    private async Task HandleApiStateAsync(HttpListenerResponse response)
+    private async Task HandleApiStateAsync(HttpResponse response)
     {
         string json = GetLatestStateJson();
-        byte[] bytes = Encoding.UTF8.GetBytes(json);
-
-        response.StatusCode = (int)HttpStatusCode.OK;
+        response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = "application/json; charset=utf-8";
-        response.Headers["Cache-Control"] = "no-store";
-        response.Headers["Access-Control-Allow-Origin"] = "*";
-        response.ContentLength64 = bytes.Length;
-
-        await response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
-        response.OutputStream.Close();
+        response.Headers.CacheControl = "no-store";
+        response.Headers.AccessControlAllowOrigin = "*";
+        await response.WriteAsync(json, Encoding.UTF8).ConfigureAwait(false);
     }
 
-    private async Task HandleStaticFileAsync(HttpListenerRequest request, HttpListenerResponse response, string rawPath)
+    private async Task HandleStaticFileAsync(HttpRequest request, HttpResponse response, string rawPath)
     {
-        if (!string.Equals(request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(request.HttpMethod, "HEAD", StringComparison.OrdinalIgnoreCase))
+        if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method))
         {
-            await WriteTextResponseAsync(response, HttpStatusCode.MethodNotAllowed, "Method not allowed.").ConfigureAwait(false);
+            await WriteTextResponseAsync(response, StatusCodes.Status405MethodNotAllowed, "Method not allowed.").ConfigureAwait(false);
             return;
         }
 
@@ -504,13 +688,13 @@ public sealed class DigitalTwinBridgeServer : IDisposable
         if (!candidatePath.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(candidatePath, _webRootFullPath, StringComparison.OrdinalIgnoreCase))
         {
-            await WriteTextResponseAsync(response, HttpStatusCode.Forbidden, "Forbidden.").ConfigureAwait(false);
+            await WriteTextResponseAsync(response, StatusCodes.Status403Forbidden, "Forbidden.").ConfigureAwait(false);
             return;
         }
 
         if (!File.Exists(candidatePath))
         {
-            await WriteTextResponseAsync(response, HttpStatusCode.NotFound, "Not found.").ConfigureAwait(false);
+            await WriteTextResponseAsync(response, StatusCodes.Status404NotFound, "Not found.").ConfigureAwait(false);
             return;
         }
 
@@ -520,39 +704,38 @@ public sealed class DigitalTwinBridgeServer : IDisposable
             : "application/octet-stream";
 
         byte[] content = await File.ReadAllBytesAsync(candidatePath).ConfigureAwait(false);
-        response.StatusCode = (int)HttpStatusCode.OK;
+        response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = contentType;
-        response.Headers["Cache-Control"] = "no-cache";
-        response.ContentLength64 = content.Length;
+        response.Headers.CacheControl = "no-cache";
+        response.ContentLength = content.Length;
 
-        if (string.Equals(request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+        if (HttpMethods.IsGet(request.Method))
         {
-            await response.OutputStream.WriteAsync(content).ConfigureAwait(false);
+            await response.Body.WriteAsync(content).ConfigureAwait(false);
         }
-
-        response.OutputStream.Close();
     }
 
-    private async Task HandleWebSocketAsync(HttpListenerContext context, CancellationToken ct)
+    private async Task HandleWebSocketAsync(HttpContext context)
     {
-        HttpListenerWebSocketContext wsContext = await context.AcceptWebSocketAsync(subProtocol: null).ConfigureAwait(false);
+        WebSocket socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
         Guid clientId = Guid.NewGuid();
-        var client = new WebSocketClient(wsContext.WebSocket);
+        var client = new WebSocketClient(socket);
         _clients[clientId] = client;
+        StatusChanged?.Invoke();
 
         try
         {
-            // 新連線建立後立即推播一次目前狀態
             byte[] initialBytes = Encoding.UTF8.GetBytes(GetLatestStateJson());
-            await SendToClientSafeAsync(clientId, client, initialBytes, ct).ConfigureAwait(false);
+            await SendToClientSafeAsync(clientId, client, initialBytes, context.RequestAborted).ConfigureAwait(false);
 
-            await ReceiveLoopAsync(clientId, client, ct).ConfigureAwait(false);
+            await ReceiveLoopAsync(clientId, client, context.RequestAborted).ConfigureAwait(false);
         }
         finally
         {
             if (_clients.TryRemove(clientId, out WebSocketClient? removed))
             {
                 removed.Dispose();
+                StatusChanged?.Invoke();
             }
         }
     }
@@ -717,17 +900,36 @@ public sealed class DigitalTwinBridgeServer : IDisposable
         if (_clients.TryRemove(clientId, out WebSocketClient? removed))
         {
             removed.Dispose();
+            StatusChanged?.Invoke();
         }
     }
 
-    private static async Task WriteTextResponseAsync(HttpListenerResponse response, HttpStatusCode statusCode, string message)
+    private static void ValidatePorts(int httpPort, int httpsPort, bool enableHttps)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(message);
-        response.StatusCode = (int)statusCode;
+        if (httpPort is <= 0 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(httpPort));
+        }
+
+        if (enableHttps)
+        {
+            if (httpsPort is <= 0 or > 65535)
+            {
+                throw new ArgumentOutOfRangeException(nameof(httpsPort));
+            }
+
+            if (httpPort == httpsPort)
+            {
+                throw new ArgumentException("HTTP 與 HTTPS 埠號不可相同。", nameof(httpsPort));
+            }
+        }
+    }
+
+    private static async Task WriteTextResponseAsync(HttpResponse response, int statusCode, string message)
+    {
+        response.StatusCode = statusCode;
         response.ContentType = "text/plain; charset=utf-8";
-        response.ContentLength64 = bytes.Length;
-        await response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
-        response.OutputStream.Close();
+        await response.WriteAsync(message, Encoding.UTF8).ConfigureAwait(false);
     }
 
     private static bool TryGetStringProperty(JsonElement obj, string name, out string? value)

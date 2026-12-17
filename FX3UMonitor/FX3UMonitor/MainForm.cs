@@ -23,9 +23,14 @@ public sealed class MainForm : Form
     private readonly Fx3uPlcClient _realPlcClient = new();
     private readonly SimulatedFx3uPlcTransport _simPlcClient = new();
     private readonly Station2Controller _station2Controller = new();
-    private readonly DigitalTwinBridgeServer _digitalTwinServer = new();
+    private readonly DigitalTwinBridgeServer _digitalTwinServer = new(
+        port: DigitalTwinBridgeServer.DefaultPort,
+        httpsPort: DigitalTwinBridgeServer.DefaultHttpsPort,
+        enableHttps: true,
+        allowRemoteConnections: true);
     private readonly System.Windows.Forms.Timer _pollTimer = new();
     private readonly ToolTip _toolTip = new();
+    private WebServerForm? _webServerForm;
 
     private IFx3uPlcTransport? _activeTransport;
 
@@ -43,6 +48,7 @@ public sealed class MainForm : Form
     private Button _btnReadOnce = null!;
     private Button _btnDigitalTwin = null!;
     private Button _btnVision = null!;
+    private Button _btnWebServer = null!;
     private CheckBox _chkAutoPoll = null!;
     private Label _lblConnectionStatus = null!;
     private Station2Panel _station2Panel = null!;
@@ -73,7 +79,7 @@ public sealed class MainForm : Form
 
     private void InitializeDigitalTwin()
     {
-        _digitalTwinServer.ServerLogged += msg => OnPlcCommunicationLogged("3D", msg);
+        _digitalTwinServer.ServerLogged += msg => OnPlcCommunicationLogged("WEB", msg);
         _digitalTwinServer.CommandReceived += OnDigitalTwinCommandReceived;
 
         try
@@ -82,7 +88,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
-            OnPlcCommunicationLogged("3D", $"3D 數位孿生伺服器無法啟動（Port {_digitalTwinServer.Port} 可能已被佔用）：{ex.Message}");
+            OnPlcCommunicationLogged("WEB", $"Web Server (HTTP {_digitalTwinServer.Port} / HTTPS {_digitalTwinServer.HttpsPort}) 啟動失敗：{ex.Message}");
         }
     }
 
@@ -244,15 +250,28 @@ public sealed class MainForm : Form
         _btnVision = new Button
         {
             Text = "📷 視覺辨識",
-            Width = 102,
+            Width = 100,
             Height = 29,
             BackColor = Color.FromArgb(217, 119, 6),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 10, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
         _btnVision.FlatAppearance.BorderSize = 0;
         _btnVision.Click += OnVisionButtonClick;
+
+        _btnWebServer = new Button
+        {
+            Text = "🔒 Web Server",
+            Width = 110,
+            Height = 29,
+            BackColor = Color.FromArgb(15, 118, 110),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(0, 4, 10, 0)
+        };
+        _btnWebServer.FlatAppearance.BorderSize = 0;
+        _btnWebServer.Click += OnWebServerButtonClick;
 
         _chkAutoPoll = new CheckBox
         {
@@ -296,6 +315,7 @@ public sealed class MainForm : Form
             _btnReadOnce,
             _btnDigitalTwin,
             _btnVision,
+            _btnWebServer,
             _chkAutoPoll,
             lblParams,
             _lblConnectionStatus
@@ -670,6 +690,24 @@ public sealed class MainForm : Form
     private void OnVisionButtonClick(object? sender, EventArgs e)
     {
         OpenDigitalTwinBrowser(relativePath: "vision.html");
+    }
+
+    private void OnWebServerButtonClick(object? sender, EventArgs e)
+    {
+        if (_webServerForm is null || _webServerForm.IsDisposed)
+        {
+            _webServerForm = new WebServerForm(_digitalTwinServer);
+            _webServerForm.Show(this);
+        }
+        else
+        {
+            if (_webServerForm.WindowState == FormWindowState.Minimized)
+            {
+                _webServerForm.WindowState = FormWindowState.Normal;
+            }
+            _webServerForm.BringToFront();
+            _webServerForm.Focus();
+        }
     }
 
     private void OpenDigitalTwinBrowser(string? relativePath)
