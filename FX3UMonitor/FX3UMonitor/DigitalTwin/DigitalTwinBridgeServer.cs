@@ -23,6 +23,10 @@ public sealed record DigitalTwinLampsState(
     bool Yl,
     bool Gl);
 
+public sealed record DigitalTwinSourceTrace(
+    string? File,
+    int Line);
+
 /// <summary>
 /// 3D 數位孿生（虛實同動）即時狀態快照，序列化後透過 WebSocket (/ws) 與 HTTP (/api/state) 傳送至瀏覽器。
 /// </summary>
@@ -44,7 +48,8 @@ public sealed record DigitalTwinStateSnapshot(
     bool[] Y,
     DigitalTwinWorkpieceState Workpiece,
     DigitalTwinCountsState Counts,
-    DigitalTwinLampsState Lamps)
+    DigitalTwinLampsState Lamps,
+    DigitalTwinSourceTrace? SourceTrace = null)
 {
     public static DigitalTwinStateSnapshot CreateDefault()
     {
@@ -66,7 +71,8 @@ public sealed record DigitalTwinStateSnapshot(
             Y: new bool[16],
             Workpiece: new DigitalTwinWorkpieceState(false, "none", "none"),
             Counts: new DigitalTwinCountsState(0, 0, 0),
-            Lamps: new DigitalTwinLampsState(false, false, false));
+            Lamps: new DigitalTwinLampsState(false, false, false),
+            SourceTrace: new DigitalTwinSourceTrace("Station2Controller.cs", 0));
     }
 
     public static DigitalTwinStateSnapshot FromController(
@@ -125,7 +131,10 @@ public sealed record DigitalTwinStateSnapshot(
             Y: y,
             Workpiece: new DigitalTwinWorkpieceState(hasPart, colorText, postureText),
             Counts: new DigitalTwinCountsState(controller.RedCount, controller.BlackCount, controller.TotalCount),
-            Lamps: new DigitalTwinLampsState(effectiveIo.RedLampOn, effectiveIo.YellowLampOn, effectiveIo.GreenLampOn));
+            Lamps: new DigitalTwinLampsState(effectiveIo.RedLampOn, effectiveIo.YellowLampOn, effectiveIo.GreenLampOn),
+            SourceTrace: new DigitalTwinSourceTrace(
+                controller.ActiveSourceFileName ?? "Station2Controller.cs",
+                controller.ActiveSourceLine));
     }
 }
 
@@ -379,6 +388,18 @@ public sealed class DigitalTwinBridgeServer : IDisposable
                 return;
             }
 
+            if (string.Equals(normalizedPath, "/api/source", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!string.Equals(context.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                {
+                    await WriteTextResponseAsync(context.Response, HttpStatusCode.MethodNotAllowed, "Method not allowed.").ConfigureAwait(false);
+                    return;
+                }
+
+                await HandleApiSourceAsync(context.Request, context.Response).ConfigureAwait(false);
+                return;
+            }
+
             await HandleStaticFileAsync(context.Request, context.Response, rawPath).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException)
@@ -398,6 +419,35 @@ public sealed class DigitalTwinBridgeServer : IDisposable
                 // 忽略回應已關閉
             }
         }
+    }
+
+    private async Task HandleApiSourceAsync(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        string requested = request.QueryString["file"] ?? "Station2Controller.cs";
+        string? filePath = requested switch
+        {
+            "Station2Controller.cs" => Station2Controller.ControllerSourceFilePath,
+            "app.js" => Path.Combine(_webRootFullPath, "app.js"),
+            _ => null
+        };
+
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            await WriteTextResponseAsync(response, HttpStatusCode.NotFound, "Source file not found.").ConfigureAwait(false);
+            return;
+        }
+
+        string content = await File.ReadAllTextAsync(filePath, Encoding.UTF8).ConfigureAwait(false);
+        byte[] bytes = Encoding.UTF8.GetBytes(content);
+
+        response.StatusCode = (int)HttpStatusCode.OK;
+        response.ContentType = "text/plain; charset=utf-8";
+        response.Headers["Cache-Control"] = "no-store";
+        response.Headers["Access-Control-Allow-Origin"] = "*";
+        response.ContentLength64 = bytes.Length;
+
+        await response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+        response.OutputStream.Close();
     }
 
     private async Task HandleApiStateAsync(HttpListenerResponse response)

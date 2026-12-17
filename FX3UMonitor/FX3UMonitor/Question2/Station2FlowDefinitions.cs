@@ -23,13 +23,15 @@ public static class Station2FlowCatalog
 {
     public static readonly IReadOnlyList<FlowStepDefinition> HomeReturnSteps =
     [
-        new("H1", 1, "啟動復歸黃燈閃爍", "Y17(GL)=OFF, Y15(RL)=OFF, Y16(YL) 0.5s 閃爍", "開始執行原點復歸"),
-        new("H2", 2, "停止馬達並檢查真空吸盤", "Y6(R1)=OFF, Y7(R2)=OFF", "讀取目前 X/Y 狀態"),
-        new("H3", 3, "迴轉缸回出料端（若吸料則放料）", "Y2(B)=OFF；若吸料則 Y5=OFF, Y10=ON 300ms", "X3(b0)=ON"),
-        new("H4", 4, "垂直缸下降至下端點", "Y0(A+)=OFF, Y1(A-)=ON → 到位後 Y1=OFF", "X1(a0)=ON"),
-        new("H5", 5, "氣壓夾爪放鬆張開", "Y3(C+)=OFF, Y4(C-)=ON → 到位後 Y4=OFF", "X4(c0)=ON"),
-        new("H6", 6, "迴轉馬達反轉回原位", "Y6(R1)=OFF, Y7(R2)=ON → 到位後 Y7=OFF", "X7(e0)=ON"),
-        new("H7", 7, "確認黃燈閃爍滿 3 秒並回待機", "Y16(YL)=OFF, Y17(GL)=ON", "已達機械原點且滿 3 秒")
+        new("H1", 1, "啟動復歸黃燈閃爍", "Y17(GL)=OFF, Y15(RL)=OFF, Y16(YL) 0.5s 閃爍", "開始執行原點復歸（記錄計時）"),
+        new("H2", 2, "停止馬達並讀取狀態", "Y6(R1)=OFF, Y7(R2)=OFF", "讀取目前 X0~X17、Y0~Y17 狀態"),
+        new("H3", 3, "判斷夾爪夾持狀態", "（分支判斷）", "(Y3=ON 且 Y4=OFF) 或 X4(c0)=OFF → 夾持分支；否則打開分支"),
+        new("H4A", 4, "[夾持中] 垂直缸上升至上端點", "Y1(A-)=OFF, Y0(A+)=ON → 到位後 Y0=OFF", "X0(a1)=ON"),
+        new("H5A", 5, "[夾持中] 迴轉馬達一律正轉至 X6", "Y7(R2)=OFF, Y6(R1)=ON → 到位後 Y6=OFF", "X6(e1)=ON"),
+        new("H6A", 6, "[夾持中] 垂直缸下降並打開夾爪", "Y1(A-)=ON→OFF；Y3=OFF, Y4(C-)=ON→OFF", "X1(a0)=ON → X4(c0)=ON"),
+        new("H4B", 7, "[已打開] 迴轉缸回出料端", "Y2(B)=OFF", "X3(b0)=ON"),
+        new("H5B", 8, "[已打開] 真空吸盤放料", "Y5(D+)=OFF, Y10(D-)=ON 300ms → Y10=OFF", "吹氣放料完成"),
+        new("H7", 9, "確認黃燈閃爍滿 3 秒並回待機", "Y16(YL)=OFF, Y17(GL)=ON", "累計復歸時間 ≥ 3 秒")
     ];
 
     public static readonly IReadOnlyList<FlowStepDefinition> SingleCycleSteps =

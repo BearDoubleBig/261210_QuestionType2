@@ -4,8 +4,8 @@ namespace FX3UMonitor;
 
 /// <summary>
 /// 機丙第二題「動作流程監控與動作 Log」獨立視窗。
-/// 包含復歸、單一、連續、指定 4 種模式的完整條列步驟，執行時自動切換並高亮目前步驟，
-/// 並於下方提供專屬動作 Log（支援清除與匯出 .txt）。
+/// 滿版顯示復歸、單一、連續、指定 4 種模式的完整條列步驟與專屬動作 Log，
+/// 並可透過頂部按鈕另開獨立的「C# 原始碼即時執行追蹤」大視窗。
 /// </summary>
 public sealed class FlowMonitorForm : Form
 {
@@ -16,6 +16,7 @@ public sealed class FlowMonitorForm : Form
     private Label _lblCurrentBanner = null!;
     private CheckBox _chkAutoSwitchTab = null!;
     private TextBox _txtActionLog = null!;
+    private SourceTraceForm? _sourceTraceForm;
 
     public FlowMonitorForm(Station2Controller controller)
     {
@@ -33,8 +34,8 @@ public sealed class FlowMonitorForm : Form
     {
         Text = "動作流程監控與動作 Log（復歸 / 單一 / 連續 / 指定）";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(920, 680);
-        Size = new Size(980, 740);
+        MinimumSize = new Size(960, 680);
+        Size = new Size(1060, 740);
         BackColor = Color.FromArgb(245, 247, 250);
         Font = new Font("Microsoft JhengHei UI", 9.5f);
 
@@ -45,21 +46,22 @@ public sealed class FlowMonitorForm : Form
             ColumnCount = 1,
             RowCount = 3
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 62));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 38));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
 
-        // 1. 頂部即時步驟橫幅
+        // 1. 頂部即時步驟橫幅 + 獨立開啟 C# 原始碼視窗按鈕
         var bannerPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 2,
+            ColumnCount = 3,
             RowCount = 1,
             BackColor = Color.FromArgb(30, 41, 59),
             Padding = new Padding(10, 4, 10, 4)
         };
         bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+        bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 168));
+        bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 196));
 
         _lblCurrentBanner = new Label
         {
@@ -79,10 +81,24 @@ public sealed class FlowMonitorForm : Form
             TextAlign = ContentAlignment.MiddleRight
         };
 
+        var btnOpenSource = new Button
+        {
+            Text = "💻 開啟 C# 原始碼視窗",
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(2, 132, 199),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold),
+            Margin = new Padding(8, 3, 0, 3)
+        };
+        btnOpenSource.FlatAppearance.BorderSize = 0;
+        btnOpenSource.Click += OnOpenSourceWindowClick;
+
         bannerPanel.Controls.Add(_lblCurrentBanner, 0, 0);
         bannerPanel.Controls.Add(_chkAutoSwitchTab, 1, 0);
+        bannerPanel.Controls.Add(btnOpenSource, 2, 0);
 
-        // 2. 中間 4 模式步驟分頁
+        // 2. 中間滿版 4 模式步驟分頁
         _tabModes = new TabControl { Dock = DockStyle.Fill };
         AddModeTab(FlowMonitorMode.HomeReturn, "復歸（原點復歸）");
         AddModeTab(FlowMonitorMode.SingleCycle, "單一（單一循環）");
@@ -104,7 +120,7 @@ public sealed class FlowMonitorForm : Form
             RowCount = 2
         };
         logLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        logLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        logLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
 
         _txtActionLog = new TextBox
         {
@@ -121,13 +137,14 @@ public sealed class FlowMonitorForm : Form
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = false
+            WrapContents = false,
+            Padding = new Padding(0, 4, 0, 0)
         };
 
-        var btnExport = new Button { Text = "匯出動作 Log (.txt)", Width = 140, Height = 26 };
+        var btnExport = new Button { Text = "匯出動作 Log (.txt)", Width = 152, Height = 28 };
         btnExport.Click += OnExportLogClick;
 
-        var btnClear = new Button { Text = "清除動作 Log", Width = 110, Height = 26 };
+        var btnClear = new Button { Text = "清除動作 Log", Width = 118, Height = 28 };
         btnClear.Click += (_, _) =>
         {
             _controller.ClearActionLogs();
@@ -144,6 +161,24 @@ public sealed class FlowMonitorForm : Form
         root.Controls.Add(logGroup, 0, 2);
 
         Controls.Add(root);
+    }
+
+    private void OnOpenSourceWindowClick(object? sender, EventArgs e)
+    {
+        if (_sourceTraceForm is null || _sourceTraceForm.IsDisposed)
+        {
+            _sourceTraceForm = new SourceTraceForm(_controller);
+            _sourceTraceForm.Show(Owner ?? this);
+        }
+        else
+        {
+            if (_sourceTraceForm.WindowState == FormWindowState.Minimized)
+            {
+                _sourceTraceForm.WindowState = FormWindowState.Normal;
+            }
+            _sourceTraceForm.BringToFront();
+            _sourceTraceForm.Focus();
+        }
     }
 
     private void AddModeTab(FlowMonitorMode mode, string tabTitle)
@@ -166,9 +201,9 @@ public sealed class FlowMonitorForm : Form
 
         list.Columns.Add("狀態", 82, HorizontalAlignment.Center);
         list.Columns.Add("編號", 56, HorizontalAlignment.Center);
-        list.Columns.Add("動作說明", 230);
-        list.Columns.Add("輸出動作 (Y)", 300);
-        list.Columns.Add("等待感測 (X) / 條件", 250);
+        list.Columns.Add("動作說明", 240);
+        list.Columns.Add("輸出動作 (Y)", 330);
+        list.Columns.Add("等待感測 (X) / 條件", 280);
 
         foreach (FlowStepDefinition step in Station2FlowCatalog.GetSteps(mode))
         {
@@ -249,9 +284,10 @@ public sealed class FlowMonitorForm : Form
             _ => "待命"
         };
 
+        string lineBadge = _controller.ActiveSourceLine > 0 ? $" [Line {_controller.ActiveSourceLine}]" : string.Empty;
         _lblCurrentBanner.Text = activeStepId is not null
-            ? $"▶ [{modeLabel}] 目前執行步驟：{activeStepId} — {_controller.StepName}"
-            : $"[{modeLabel}] {_controller.StepName}";
+            ? $"▶ [{modeLabel}] 步驟 {activeStepId}{lineBadge} — {_controller.StepName}"
+            : $"[{modeLabel}]{lineBadge} {_controller.StepName}";
 
         if (_chkAutoSwitchTab.Checked && activeMode != FlowMonitorMode.None && _modeViews.TryGetValue(activeMode, out var activeView))
         {
@@ -273,7 +309,7 @@ public sealed class FlowMonitorForm : Form
                     if (isCurrentMode && string.Equals(stepId, activeStepId, StringComparison.Ordinal))
                     {
                         item.Text = "▶ 執行中";
-                        item.BackColor = Color.FromArgb(219, 234, 254); // 亮藍高亮
+                        item.BackColor = Color.FromArgb(219, 234, 254);
                         item.ForeColor = Color.FromArgb(29, 78, 216);
                         item.Font = new Font(list.Font, FontStyle.Bold);
                         item.EnsureVisible();
@@ -281,7 +317,7 @@ public sealed class FlowMonitorForm : Form
                     else if (isCurrentMode && completed.Contains(stepId))
                     {
                         item.Text = "✔ 完成";
-                        item.BackColor = Color.FromArgb(220, 252, 231); // 淡綠完成
+                        item.BackColor = Color.FromArgb(220, 252, 231);
                         item.ForeColor = Color.FromArgb(22, 101, 52);
                         item.Font = list.Font;
                     }
@@ -321,6 +357,10 @@ public sealed class FlowMonitorForm : Form
     {
         _controller.StateChanged -= OnControllerStateChanged;
         _controller.ActionLogged -= OnActionLogged;
+        if (_sourceTraceForm is { IsDisposed: false })
+        {
+            _sourceTraceForm.Close();
+        }
         base.OnFormClosing(e);
     }
 }

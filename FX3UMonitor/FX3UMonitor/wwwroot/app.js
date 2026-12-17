@@ -298,25 +298,51 @@ class StandaloneSimulator {
     const startTime = performance.now();
 
     try {
-      // 1. Release vacuum & open gripper safely
-      this.activeStepId = 'H1';
-      this.stepName = '原點復歸：釋放夾爪與吸盤';
-      this.y[Y.D_VAC_SUCK] = false;
-      this.y[Y.D_VAC_BLOW] = true;
-      this.x[X.PS1_VACUUM] = false;
-      this.y[Y.C_CLOSE] = false;
-      this.y[Y.C_OPEN] = true;
-      this._emit();
-      await this._sleep(400, token);
-      this.y[Y.D_VAC_BLOW] = false;
-      this.y[Y.C_OPEN] = false;
-      this.x[X.C0_GRIP_OPEN] = true;
+      // H2. Stop motors & inspect gripper clamping state
+      this.activeStepId = 'H2';
+      this.stepName = '原點復歸：停止馬達 (Y6/Y7 OFF) 並讀取狀態';
+      this.y[Y.R1_FWD] = false;
+      this.y[Y.R2_REV] = false;
       this._emit();
 
-      // 2. Vertical slide down to a0
-      this.activeStepId = 'H2';
-      this.stepName = '原點復歸：垂直滑台下降至下端點 a0';
-      if (!this.x[X.A0_DOWN]) {
+      // H3. Branch on gripper clamping: (Y3=ON && Y4=OFF) || X4(c0)=OFF
+      const isGripperClamping =
+        (this.y[Y.C_CLOSE] && !this.y[Y.C_OPEN]) || !this.x[X.C0_GRIP_OPEN];
+
+      this.activeStepId = 'H3';
+      this.stepName = isGripperClamping
+        ? '原點復歸：夾爪夾持中 → 上升 → 正轉 X6 → 下降開爪'
+        : '原點復歸：夾爪已打開 → 迴轉回出料端 X3 → 吸盤放料';
+      this._emit();
+
+      if (isGripperClamping) {
+        // H4A. Vertical slide UP -> X0 (a1)
+        this.activeStepId = 'H4A';
+        this.stepName = '原點復歸[夾持中]：垂直缸上升至 X0 (a1)';
+        this.y[Y.A_DOWN] = false;
+        this.y[Y.A_UP] = true;
+        this.x[X.A0_DOWN] = false;
+        this._emit();
+        await this._sleep(550, token);
+        this.y[Y.A_UP] = false;
+        this.x[X.A1_UP] = true;
+        this._emit();
+
+        // H5A. Motor forward Y6 -> X6 (e1)
+        this.activeStepId = 'H5A';
+        this.stepName = '原點復歸[夾持中]：馬達一律正轉至 X6 (e1)';
+        this.y[Y.R2_REV] = false;
+        this.y[Y.R1_FWD] = true;
+        this.x[X.E0_MOTOR_REV] = false;
+        this._emit();
+        await this._sleep(600, token);
+        this.y[Y.R1_FWD] = false;
+        this.x[X.E1_MOTOR_FWD] = true;
+        this._emit();
+
+        // H6A. Vertical slide DOWN -> X1 (a0), then open gripper Y4 -> X4 (c0)
+        this.activeStepId = 'H6A';
+        this.stepName = '原點復歸[夾持中]：垂直缸下降 X1 並張開夾爪 X4';
         this.y[Y.A_UP] = false;
         this.y[Y.A_DOWN] = true;
         this.x[X.A1_UP] = false;
@@ -325,36 +351,45 @@ class StandaloneSimulator {
         this.y[Y.A_DOWN] = false;
         this.x[X.A0_DOWN] = true;
         this._emit();
+
+        this.y[Y.C_CLOSE] = false;
+        this.y[Y.C_OPEN] = true;
+        this._emit();
+        await this._sleep(380, token);
+        this.y[Y.C_OPEN] = false;
+        this.x[X.C0_GRIP_OPEN] = true;
+        this._emit();
+      } else {
+        // H4B. Rotary cylinder OFF -> Discharge X3 (b0)
+        this.activeStepId = 'H4B';
+        this.stepName = '原點復歸[已打開]：迴轉缸回出料端 (Y2 OFF → X3 b0)';
+        if (!this.x[X.B0_DISCHARGE]) {
+          this.y[Y.B_TO_FEED] = false;
+          this.x[X.B1_FEED] = false;
+          this._emit();
+          await this._sleep(600, token);
+          this.x[X.B0_DISCHARGE] = true;
+          this._emit();
+        }
+
+        // H5B. Vacuum blow Y5 OFF, Y10 ON (300ms) -> OFF
+        this.activeStepId = 'H5B';
+        this.stepName = '原點復歸[已打開]：真空吸盤放料 (Y5 OFF, Y10 ON)';
+        this.y[Y.D_VAC_SUCK] = false;
+        this.y[Y.D_VAC_BLOW] = true;
+        this.x[X.PS1_VACUUM] = false;
+        this._emit();
+        await this._sleep(320, token);
+        this.y[Y.D_VAC_BLOW] = false;
+        this._emit();
       }
 
-      // 3. Rotary arm to discharge b0
-      this.activeStepId = 'H3';
-      this.stepName = '原點復歸：迴轉旋臂回出料端 b0';
-      if (!this.x[X.B0_DISCHARGE]) {
-        this.y[Y.B_TO_FEED] = false;
-        this.x[X.B1_FEED] = false;
-        this._emit();
-        await this._sleep(600, token);
-        this.x[X.B0_DISCHARGE] = true;
-        this._emit();
-      }
-
-      // 4. Ensure flip motor is at a horizontal limit (e0 or e1)
-      if (!this.x[X.E0_MOTOR_REV] && !this.x[X.E1_MOTOR_FWD]) {
-        this.y[Y.R2_REV] = true;
-        this._emit();
-        await this._sleep(500, token);
-        this.y[Y.R2_REV] = false;
-        this.x[X.E0_MOTOR_REV] = true;
-        this._emit();
-      }
-
-      // 5. Ensure YL flashes for at least 3.0 seconds per Step2 specification
+      // H7. Ensure YL flashes for at least 3.0 seconds per Step2 specification
       const elapsed = performance.now() - startTime;
       const remain = Math.max(0, 3000 - elapsed);
       if (remain > 0) {
-        this.activeStepId = 'H4';
-        this.stepName = '原點復歸：等待 YL 閃爍滿 3 秒確認';
+        this.activeStepId = 'H7';
+        this.stepName = '原點復歸：確認 YL 閃爍滿 3 秒';
         this._emit();
         await this._sleep(remain, token);
       }
@@ -733,6 +768,7 @@ class DigitalTwinApp {
     );
 
     this._bindEvents();
+    this.sourceTracker = new SourceCodeTracker();
 
     // Auto-select mode: if served by C# DigitalTwinBridgeServer on port 5088, default to Live PLC;
     // otherwise default to Standalone Simulation so offline browser preview has zero WS errors.
@@ -1044,6 +1080,11 @@ class DigitalTwinApp {
       this.el.wpPostureText.textContent = '未偵測';
     }
 
+    // Source code live highlight update (C# in Live PLC Sync, JS in Standalone Sim)
+    if (this.sourceTracker) {
+      this.sourceTracker.updateFromState(this.mode, state);
+    }
+
     // Counters
     const counts = state.counts || { red: 0, black: 0, total: 0 };
     this.el.countRed.textContent = String(counts.red ?? 0);
@@ -1075,6 +1116,178 @@ class DigitalTwinApp {
     this.el.eventLog.prepend(li);
     while (this.el.eventLog.children.length > 40) {
       this.el.eventLog.removeChild(this.el.eventLog.lastChild);
+    }
+  }
+}
+
+/**
+ * Live Source Code Viewer with exact executing-line highlighting for both C# (Station2Controller.cs)
+ * and JavaScript (app.js).
+ */
+class SourceCodeTracker {
+  constructor() {
+    this.drawer = document.getElementById('source-drawer');
+    this.codeView = document.getElementById('source-code-view');
+    this.lineBadge = document.getElementById('source-line-badge');
+    this.btnToggle = document.getElementById('btn-toggle-source');
+    this.btnCs = document.getElementById('btn-src-cs');
+    this.btnJs = document.getElementById('btn-src-js');
+
+    this.sources = { cs: null, js: null };
+    this.renderedLang = null;
+    this.activeLang = 'js';
+    this.manualLangOverride = false;
+    this.lastHighlightedLine = 0;
+
+    if (this.btnToggle && this.drawer) {
+      this.btnToggle.addEventListener('click', () => {
+        const collapsed = this.drawer.classList.toggle('collapsed');
+        this.btnToggle.textContent = collapsed ? '展開原始碼' : '收合原始碼';
+        if (!collapsed) {
+          this._ensureLoadedAndRendered(this.activeLang);
+        }
+      });
+    }
+
+    if (this.btnCs) {
+      this.btnCs.addEventListener('click', () => {
+        this.manualLangOverride = true;
+        this._switchLang('cs');
+      });
+    }
+
+    if (this.btnJs) {
+      this.btnJs.addEventListener('click', () => {
+        this.manualLangOverride = true;
+        this._switchLang('js');
+      });
+    }
+
+    this._fetchSource('js');
+  }
+
+  async _fetchSource(lang) {
+    if (this.sources[lang]) return this.sources[lang];
+    const url = lang === 'cs' ? '/api/source?file=Station2Controller.cs' : './app.js';
+    try {
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (!resp.ok) return null;
+      const text = await resp.text();
+      this.sources[lang] = text.split(/\r?\n/);
+      return this.sources[lang];
+    } catch {
+      return null;
+    }
+  }
+
+  async _ensureLoadedAndRendered(lang) {
+    const lines = await this._fetchSource(lang);
+    if (!lines || !this.codeView) {
+      if (this.codeView && lang === 'cs') {
+        this.codeView.innerHTML = '<div class="code-line"><span class="ln">—</span><span class="src">尚未連線至 C# FX3UMonitor 本機伺服器（/api/source），請啟動 C# 主程式以檢視 Station2Controller.cs。</span></div>';
+      }
+      return false;
+    }
+
+    if (this.renderedLang === lang) return true;
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < lines.length; i++) {
+      const row = document.createElement('div');
+      row.className = 'code-line';
+      row.dataset.line = String(i + 1);
+
+      const ln = document.createElement('span');
+      ln.className = 'ln';
+      ln.textContent = String(i + 1);
+
+      const src = document.createElement('span');
+      src.className = 'src';
+      src.textContent = lines[i];
+
+      row.appendChild(ln);
+      row.appendChild(src);
+      frag.appendChild(row);
+    }
+
+    this.codeView.innerHTML = '';
+    this.codeView.appendChild(frag);
+    this.renderedLang = lang;
+    this.lastHighlightedLine = 0;
+    return true;
+  }
+
+  _switchLang(lang) {
+    this.activeLang = lang;
+    this.btnCs?.classList.toggle('active', lang === 'cs');
+    this.btnJs?.classList.toggle('active', lang === 'js');
+    this._ensureLoadedAndRendered(lang);
+  }
+
+  _findJsLineForStep(stepId, stepName) {
+    const lines = this.sources.js;
+    if (!lines) return 0;
+
+    if (stepId) {
+      const exactMarker = `this.activeStepId = '${stepId}'`;
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].includes(exactMarker)) return i + 1;
+      }
+      if (/^[SF]\d$/.test(stepId)) {
+        const digit = stepId[1];
+        const tplMarker = `\`\${stepPrefix}${digit}\``;
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].includes(tplMarker)) return i + 1;
+        }
+      }
+    }
+
+    if (stepName) {
+      const keyword = stepName.slice(0, 8);
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].includes(keyword)) return i + 1;
+      }
+    }
+
+    return 0;
+  }
+
+  async updateFromState(appMode, state) {
+    const targetLang = this.manualLangOverride ? this.activeLang : (appMode === 'live' ? 'cs' : 'js');
+    if (this.activeLang !== targetLang) {
+      this._switchLang(targetLang);
+    }
+
+    let line = 0;
+    let fileLabel = targetLang === 'cs' ? 'Station2Controller.cs' : 'app.js';
+
+    if (targetLang === 'cs') {
+      line = state?.sourceTrace?.line || 0;
+      fileLabel = state?.sourceTrace?.file || 'Station2Controller.cs';
+    } else {
+      if (!this.sources.js) await this._fetchSource('js');
+      line = this._findJsLineForStep(state?.activeStepId, state?.stepName);
+    }
+
+    if (this.lineBadge) {
+      this.lineBadge.textContent = line > 0 ? `${fileLabel} : L${line}` : `${fileLabel} (待命)`;
+    }
+
+    if (!this.drawer || this.drawer.classList.contains('collapsed') || line <= 0) {
+      return;
+    }
+
+    const ready = await this._ensureLoadedAndRendered(targetLang);
+    if (!ready || this.lastHighlightedLine === line) return;
+
+    const prev = this.codeView.querySelector('.code-line.active');
+    if (prev) prev.classList.remove('active');
+
+    const curr = this.codeView.querySelector(`.code-line[data-line="${line}"]`);
+    if (curr) {
+      curr.classList.add('active');
+      curr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      this.lastHighlightedLine = line;
     }
   }
 }

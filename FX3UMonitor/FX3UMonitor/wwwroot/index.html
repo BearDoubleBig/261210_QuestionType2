@@ -219,6 +219,24 @@
       </aside>
     </div>
 
+    <!-- Bottom Source Code Live Highlight Drawer -->
+    <section id="source-drawer" class="source-drawer glass-panel collapsed">
+      <div class="source-drawer-header">
+        <div class="source-drawer-title">
+          <span>💻 原始碼即時執行反白</span>
+          <span id="source-line-badge" class="source-line-badge">待命中</span>
+        </div>
+        <div class="source-drawer-actions">
+          <div class="source-lang-switch">
+            <button id="btn-src-cs" class="src-lang-btn" type="button">C# (Station2Controller.cs)</button>
+            <button id="btn-src-js" class="src-lang-btn active" type="button">JS (app.js)</button>
+          </div>
+          <button id="btn-toggle-source" class="link-btn" type="button">展開原始碼</button>
+        </div>
+      </div>
+      <div id="source-code-view" class="source-code-view"></div>
+    </section>
+
     <!-- Bottom Hint -->
     <footer class="hud-footer">
       <span>滑鼠左鍵旋轉視角・右鍵平移・滾輪縮放</span>

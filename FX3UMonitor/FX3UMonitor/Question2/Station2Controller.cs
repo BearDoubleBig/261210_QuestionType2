@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using FX3UMonitor.Plc;
 
 namespace FX3UMonitor.Question2;
@@ -70,7 +71,14 @@ public sealed class Station2Controller : IDisposable
     public Station2RunState RunState { get; private set; } = Station2RunState.Disconnected;
     public FlowMonitorMode ActiveFlowMode { get; private set; } = FlowMonitorMode.None;
     public string? ActiveStepId { get; private set; }
+    public string? ActiveSourceFilePath { get; private set; }
+    public string? ActiveSourceFileName => string.IsNullOrEmpty(ActiveSourceFilePath) ? null : Path.GetFileName(ActiveSourceFilePath);
+    public int ActiveSourceLine { get; private set; }
     public string StepName { get; private set; } = "未連線";
+
+    public static string ControllerSourceFilePath => GetCurrentSourceFilePath();
+
+    private static string GetCurrentSourceFilePath([CallerFilePath] string path = "") => path;
     public bool IsSoftwareEmsActive { get; private set; }
     public bool IsHardwareEmsActive { get; private set; }
     public bool IsEmergencyStopActive => IsSoftwareEmsActive || IsHardwareEmsActive;
@@ -278,6 +286,7 @@ public sealed class Station2Controller : IDisposable
         StopActiveSequenceInternal();
 
         RunState = Station2RunState.EmergencyStop;
+        TraceLine();
         StepName = "急停鎖定（軟體急停觸發）";
         Log("軟體急停觸發：停止運轉，切斷移動動力並保持 Y3(夾爪夾) / Y5(真空吸)");
 
@@ -366,64 +375,75 @@ public sealed class Station2Controller : IDisposable
         switch (action)
         {
             case ManualActuatorAction.VerticalUp:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：垂直缸上升 (Y0 A+)";
                 break;
 
             case ManualActuatorAction.VerticalDown:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：垂直缸下降 (Y1 A-)";
                 break;
 
             case ManualActuatorAction.RotaryToFeed:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_RotaryToFeed_B, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：迴轉缸至進料端 (Y2 B=ON)";
                 break;
 
             case ManualActuatorAction.RotaryToDischarge:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_RotaryToFeed_B, false, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：迴轉缸回出料端 (Y2 B=OFF)";
                 break;
 
             case ManualActuatorAction.GripperClose:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_GripperClose_Cp, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：氣壓夾爪夾料 (Y3 C+)";
                 break;
 
             case ManualActuatorAction.GripperOpen:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_GripperClose_Cp, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：氣壓夾爪放鬆 (Y4 C-)";
                 break;
 
             case ManualActuatorAction.VacuumSuck:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumBlow_Dm, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumSuck_Dp, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：真空吸盤吸取 (Y5 D+)";
                 break;
 
             case ManualActuatorAction.VacuumBlow:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumSuck_Dp, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumBlow_Dm, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：真空吸盤放料 (Y10 D-)";
                 break;
 
             case ManualActuatorAction.MotorForward:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：迴轉馬達正轉 (Y6 R1)";
                 break;
 
             case ManualActuatorAction.MotorReverse:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, true, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：迴轉馬達反轉 (Y7 R2)";
                 break;
 
             case ManualActuatorAction.MotorStop:
+                TraceLine();
                 await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, false, cancellationToken).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, false, cancellationToken).ConfigureAwait(false);
                 StepName = "手動點動：迴轉馬達停止 (Y6/Y7 OFF)";
@@ -510,53 +530,66 @@ public sealed class Station2Controller : IDisposable
 
         try
         {
-            // 1. 停止馬達與移動輸出，避免碰撞
-            EnterStep("H2", "原點復歸：停止馬達 (Y6/Y7 OFF) 並檢查真空吸盤");
+            // H2. 停止馬達並讀取當前狀態
+            EnterStep("H2", "原點復歸：停止馬達 (Y6/Y7 OFF) 並讀取 X/Y 狀態");
             await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, false, ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, false, ct).ConfigureAwait(false);
 
             Station2IoSnapshot snap = await ReadSnapshotAsync(transport, ct).ConfigureAwait(false);
 
-            // 2. 若真空吸盤有吸料，先回出料端並放料
-            if (snap.VacuumGripped || snap.VacuumSuckOutput)
+            // H3. 判斷夾爪是否處於夾持狀態：(Y3=ON 且 Y4=OFF) 或 X4(c0)=OFF
+            bool isGripperClamping =
+                (snap.GripperClampingOutput && !snap.Y[Station2IoMap.Y_GripperOpen_Cm]) ||
+                !snap.GripperOpen;
+
+            EnterStep("H3", isGripperClamping
+                ? "原點復歸：判別夾爪處於「夾持狀態」→ 執行夾爪安全復歸分支 (H4A~H6A)"
+                : "原點復歸：判別夾爪處於「打開狀態」→ 執行迴轉缸／真空吸盤復歸分支 (H4B~H5B)");
+
+            if (isGripperClamping)
             {
-                EnterStep("H3", "原點復歸：迴轉缸回出料端 (b0) 並釋放真空吸盤");
+                // H4A. 垂直缸上升至上端點 (X0)
+                EnterStep("H4A", "原點復歸[夾持中]：垂直缸上升至上端點 (Y0 A+ → X0 a1)");
+                await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, false, ct).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, true, ct).ConfigureAwait(false);
+                await WaitConditionAsync(transport, s => s.VerticalUp, "等待垂直缸到達上端點 (X0 a1)", ct).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, false, ct).ConfigureAwait(false);
+
+                // H5A. 迴轉馬達一律正轉至 X6 感應到位
+                EnterStep("H5A", "原點復歸[夾持中]：迴轉馬達一律正轉至 X6 (Y6 R1 → X6 e1)");
+                await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, false, ct).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, true, ct).ConfigureAwait(false);
+                await WaitConditionAsync(transport, s => s.MotorAtFwd, "等待馬達正轉到位 (X6 e1)", ct).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, false, ct).ConfigureAwait(false);
+
+                // H6A. 垂直缸下降至下端點 (X1) 並打開夾爪 (X4)
+                EnterStep("H6A", "原點復歸[夾持中]：垂直缸下降 (Y1 A- → X1 a0) 並打開夾爪 (Y4 C- → X4 c0)");
+                await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, false, ct).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, true, ct).ConfigureAwait(false);
+                await WaitConditionAsync(transport, s => s.VerticalDown, "等待垂直缸至下端點 (X1 a0)", ct).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, false, ct).ConfigureAwait(false);
+
+                await transport.ForceYAsync(Station2IoMap.Y_GripperClose_Cp, false, ct).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, true, ct).ConfigureAwait(false);
+                await WaitConditionAsync(transport, s => s.GripperOpen, "等待夾爪張開極限 (X4 c0)", ct).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, false, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                // H4B. 迴轉缸回出料端 (Y2 OFF → X3 b0)
+                EnterStep("H4B", "原點復歸[已打開]：迴轉缸回出料端 (Y2 B=OFF → X3 b0)");
                 await transport.ForceYAsync(Station2IoMap.Y_RotaryToFeed_B, false, ct).ConfigureAwait(false);
-                await WaitConditionAsync(transport, s => s.RotaryAtDischarge, "等待迴轉缸回出料端 (b0)", ct).ConfigureAwait(false);
+                await WaitConditionAsync(transport, s => s.RotaryAtDischarge, "等待迴轉缸回出料端 (X3 b0)", ct).ConfigureAwait(false);
+
+                // H5B. 真空吸盤放料 (Y5 OFF, Y10 ON 300ms → Y10 OFF)
+                EnterStep("H5B", "原點復歸[已打開]：真空吸盤放料 (Y5 D+=OFF, Y10 D-=ON 300ms)");
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumSuck_Dp, false, ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumBlow_Dm, true, ct).ConfigureAwait(false);
                 await Task.Delay(VacuumBlowDurationMs, ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumBlow_Dm, false, ct).ConfigureAwait(false);
             }
-            else
-            {
-                EnterStep("H3", "原點復歸：迴轉缸回出料端 (Y2 OFF → X3 b0)");
-                await transport.ForceYAsync(Station2IoMap.Y_RotaryToFeed_B, false, ct).ConfigureAwait(false);
-                await WaitConditionAsync(transport, s => s.RotaryAtDischarge, "等待迴轉缸回出料端 (b0)", ct).ConfigureAwait(false);
-            }
 
-            // 3. 垂直缸回下端點 (a0)
-            EnterStep("H4", "原點復歸：垂直缸下降至下端點 (Y1 A- → X1 a0)");
-            await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, false, ct).ConfigureAwait(false);
-            await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, true, ct).ConfigureAwait(false);
-            await WaitConditionAsync(transport, s => s.VerticalDown, "等待垂直缸至下端點 (a0)", ct).ConfigureAwait(false);
-            await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, false, ct).ConfigureAwait(false);
-
-            // 4. 氣壓夾爪張開 (c0)
-            EnterStep("H5", "原點復歸：氣壓夾爪放鬆張開 (Y4 C- → X4 c0)");
-            await transport.ForceYAsync(Station2IoMap.Y_GripperClose_Cp, false, ct).ConfigureAwait(false);
-            await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, true, ct).ConfigureAwait(false);
-            await WaitConditionAsync(transport, s => s.GripperOpen, "等待夾爪張開 (c0)", ct).ConfigureAwait(false);
-            await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, false, ct).ConfigureAwait(false);
-
-            // 5. 迴轉馬達回反轉原點 (e0)
-            EnterStep("H6", "原點復歸：迴轉馬達回原位 (Y7 R2 → X7 e0)");
-            await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, false, ct).ConfigureAwait(false);
-            await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, true, ct).ConfigureAwait(false);
-            await WaitConditionAsync(transport, s => s.MotorAtRev, "等待馬達回反轉端點 (e0)", ct).ConfigureAwait(false);
-            await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, false, ct).ConfigureAwait(false);
-
-            // 6. 確保黃燈閃爍至少 3 秒（符合 Step2 第 93~94 行規範）
+            // H7. 確保黃燈閃爍至少 3 秒（符合 Step2 第 93~94 行規範）
             EnterStep("H7", "原點復歸：確認黃燈閃爍滿 3 秒並回待機");
             int elapsedMs = (int)(DateTime.UtcNow - startUtc).TotalMilliseconds;
             int remainingMs = HomeFlashDurationMs - elapsedMs;
@@ -1008,7 +1041,17 @@ public sealed class Station2Controller : IDisposable
         ActiveStepId = null;
     }
 
-    private void EnterStep(string stepId, string description)
+    private void TraceLine([CallerFilePath] string sourceFile = "", [CallerLineNumber] int sourceLine = 0)
+    {
+        ActiveSourceFilePath = sourceFile;
+        ActiveSourceLine = sourceLine;
+    }
+
+    private void EnterStep(
+        string stepId,
+        string description,
+        [CallerFilePath] string sourceFile = "",
+        [CallerLineNumber] int sourceLine = 0)
     {
         lock (_logSync)
         {
@@ -1017,10 +1060,12 @@ public sealed class Station2Controller : IDisposable
                 _completedStepIds.Add(ActiveStepId);
             }
             ActiveStepId = stepId;
+            ActiveSourceFilePath = sourceFile;
+            ActiveSourceLine = sourceLine;
         }
 
         StepName = $"[{stepId}] {description}";
-        Log($"[{stepId}] {description}");
+        Log($"[{stepId}] {description} (L{sourceLine})");
         NotifyStateChanged();
     }
 

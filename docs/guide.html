@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>實作步驟教學手冊 — 三菱 FX3U 機丙第二題監控與 3D 數位孿生</title>
+  <style>
+:root {
+  --bg: #0b1220;
+  --surface: #111a2e;
+  --surface-2: #16223a;
+  --border: rgba(148, 163, 184, 0.22);
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-2: #22c55e;
+  --warn: #f59e0b;
+  --user-bg: rgba(56, 189, 248, 0.10);
+  --user-border: rgba(56, 189, 248, 0.40);
+  --llm-bg: rgba(30, 41, 59, 0.85);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: 'Microsoft JhengHei UI', 'Segoe UI', system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.65;
+}
+a { color: #7dd3fc; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topbar {
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 12px 24px;
+  background: rgba(11, 18, 32, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+.topbar h1 { margin: 0; font-size: 18px; color: #f8fafc; }
+.nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+.nav-btn {
+  padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 600;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
+.nav-btn.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+.layout { display: grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 58px); }
+.sidebar {
+  position: sticky; top: 58px; height: calc(100vh - 58px); overflow-y: auto;
+  padding: 18px 14px; border-right: 1px solid var(--border); background: #0e1628;
+}
+.sidebar h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 10px; }
+.toc-link {
+  display: block; padding: 6px 10px; margin-bottom: 4px; border-radius: 6px;
+  font-size: 13px; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.toc-link:hover { background: var(--surface-2); text-decoration: none; color: #fff; }
+.main { padding: 28px 36px 64px; max-width: 1040px; width: 100%; margin: 0 auto; }
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  padding: 20px 24px; margin-bottom: 20px;
+}
+.phase-badge {
+  display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+  background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35);
+  margin-bottom: 8px;
+}
+.step-item {
+  display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px;
+  border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
+  margin: 10px 0;
+}
+.step-item input[type=checkbox] { width: 18px; height: 18px; margin-top: 3px; accent-color: #22c55e; cursor: pointer; }
+.step-item.done { opacity: 0.68; border-color: rgba(34, 197, 94, 0.45); }
+.code-box { margin: 12px 0; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: #090e1a; }
+.code-box-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 6px 12px; background: #131f35; font-size: 12px; color: var(--muted);
+}
+.copy-btn {
+  border: 1px solid var(--border); background: #1e293b; color: #e2e8f0;
+  border-radius: 6px; padding: 2px 10px; font-size: 11px; cursor: pointer;
+}
+.copy-btn:hover { background: #0284c7; border-color: #38bdf8; }
+pre { margin: 0; padding: 12px 14px; overflow-x: auto; font-family: Consolas, 'Cascadia Code', monospace; font-size: 12.5px; color: #e2e8f0; }
+code { font-family: Consolas, 'Cascadia Code', monospace; background: rgba(148, 163, 184, 0.16); padding: 1px 5px; border-radius: 4px; font-size: 0.92em; color: #fde68a; }
+pre code { background: transparent; padding: 0; color: inherit; }
+.table-wrap { overflow-x: auto; margin: 12px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; }
+th { background: #16223a; color: #f8fafc; }
+blockquote { margin: 10px 0; padding: 10px 14px; border-left: 3px solid var(--accent); background: rgba(56, 189, 248, 0.08); border-radius: 0 8px 8px 0; }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+.search-input {
+  flex: 1; min-width: 240px; padding: 9px 14px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 14px;
+}
+.filter-btn {
+  padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 600;
+}
+.filter-btn.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+.turn-card { border-radius: 14px; padding: 18px 22px; margin-bottom: 16px; border: 1px solid var(--border); }
+.turn-user { background: var(--user-bg); border-color: var(--user-border); }
+.turn-assistant { background: var(--llm-bg); }
+.turn-meta { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 12.5px; color: var(--muted); }
+.role-tag { font-weight: 700; padding: 2px 10px; border-radius: 999px; }
+.role-user { background: rgba(56, 189, 248, 0.22); color: #7dd3fc; }
+.role-assistant { background: rgba(34, 197, 94, 0.20); color: #86efac; }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+  .main { padding: 18px; }
+}
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <h1>📘 實作步驟教學手冊 — 三菱 FX3U 機丙第二題 ＋ 3D 數位孿生</h1>
+    <nav class="nav-links">
+      <a class="nav-btn active" href="guide.html">📘 實作步驟教學手冊</a>
+      <a class="nav-btn" href="transcript_detailed.html">💬 完整對話詳細版</a>
+    </nav>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <h2>實作章節目錄</h2>
+      <a class="toc-link" href="#phase1">階段一：FX3U Serial 監控與 Git</a>
+      <a class="toc-link" href="#phase2">階段二：機丙第二題訪談與狀態機</a>
+      <a class="toc-link" href="#phase25">階段二優化：實機流程與安全調整</a>
+      <a class="toc-link" href="#phase3">階段三：Three.js 3D 數位孿生</a>
+      <a class="toc-link" href="#phase4">階段四：原始碼逐行反白與驗證</a>
+      <a class="toc-link" href="#io-ref">附錄：X0~X17 / Y0~Y17 點位表</a>
+      <div style="margin-top:18px;padding:10px;border-radius:8px;background:#16223a;font-size:12px;color:#94a3b8;">
+        進度已自動儲存於瀏覽器：<br/>
+        <strong id="progress-text" style="color:#86efac;">0 / 0 完成</strong>
+      </div>
+    </aside>
+    <main class="main">
+      <section class="card">
+        <span class="phase-badge">總覽</span>
+        <h2>專案目標與開發環境</h2>
+        <p>本教學手冊整理自完整開發歷程，讓您可以照著步驟從零建立一套結合 <strong>C# Visual Studio 2026 (.NET 10 WinForms)</strong>、<strong>三菱 PLC FX3U Serial 通訊</strong>、<strong>機電整合丙級第二題自動／手動／原點復歸與急停互鎖</strong>、以及 <strong>Three.js 3D 數位孿生（虛實同動＋獨立模擬＋原始碼逐行反白）</strong> 的完整系統。</p>
+        <blockquote>想查看每一次提問與 AI 完整回覆？請點選右上角 <a href="transcript_detailed.html"><strong>💬 完整對話詳細版</strong></a>。</blockquote>
+      </section>
+
+      <section id="phase1" class="card">
+        <span class="phase-badge">階段一</span>
+        <h2>三菱 FX3U Serial 通訊類別、32 燈號＋16 按鈕與 Git 版本控管</h2>
+
+        <label class="step-item"><input type="checkbox" data-step="s1-1" /><div>
+          <strong>1. 準備需求檔並使用 <code>/plan</code> 規劃架構</strong><br/>
+          將 <code>Step1.機丙機台監控_FX3U.txt</code> 放入 <code>需求/</code> 資料夾，要求以 <code>/plan</code> 產出需求分析與實作計畫（並同步存於 <code>md/</code> 資料夾），確認採用 <strong>WinForms / .NET 10 / 獨立方案 FX3UMonitor</strong>。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s1-2" /><div>
+          <strong>2. 建立 Visual Studio 2026 方案與安裝 System.IO.Ports</strong>
+          <div class="code-box"><div class="code-box-head"><span>PowerShell</span><button class="copy-btn" type="button" onclick="copyCode(this)">複製</button></div>
+<pre><code>dotnet new sln -n FX3UMonitor --format slnx
+dotnet new winforms -n FX3UMonitor -f net10.0
+dotnet new xunit -n FX3UMonitor.Tests -f net10.0
+dotnet add FX3UMonitor\FX3UMonitor.csproj package System.IO.Ports</code></pre></div>
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s1-3" /><div>
+          <strong>3. 實作獨立通訊類別 <code>Fx3uPlcClient.cs</code>（9600, 7, Even, 1）</strong><br/>
+          封裝讀取 Y（<code>02 30 30 30 41 30 30 32 03 36 36</code>）、讀取 X（<code>02 30 30 30 38 30 30 32 03 35 44</code>）、全部 32 組強制 Y0~Y17 ON/OFF 指令與 Checksum 驗證，並撰寫 45 項單元測試逐位元組驗證。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s1-4" /><div>
+          <strong>4. 建立標準 C# <code>.gitignore</code>、初始化 Git 並推送標籤 <code>v1.0-plc-monitor</code></strong>
+          <div class="code-box"><div class="code-box-head"><span>PowerShell</span><button class="copy-btn" type="button" onclick="copyCode(this)">複製</button></div>
+<pre><code>git init -b main
+git add .
+git commit -m "feat: Mitsubishi FX3U WinForms monitor with serial protocol class"
+git tag -a v1.0-plc-monitor -m "Phase 1: FX3U WinForms monitor"
+git remote add origin https://github.com/BearDoubleBig/261210_QuestionType2.git
+git push -u origin main
+git push origin v1.0-plc-monitor</code></pre></div>
+        </div></label>
+      </section>
+
+      <section id="phase2" class="card">
+        <span class="phase-badge">階段二</span>
+        <h2>機電整合丙級第二題（顏色辨別與姿勢調整）— 訪談與狀態機</h2>
+
+        <label class="step-item"><input type="checkbox" data-step="s2-1" /><div>
+          <strong>1. 使用 <code>/plan /grill-me</code> 逐題訪談確認實機配線與邏輯</strong><br/>
+          參考 <code>需求/Step2.機丙_第二題_動作流程.txt</code>，透過訪談確認 7 大規格：
+          <ul>
+            <li>感測器極性：<code>X11(s1)=ON</code> 開口朝上、<code>X12(s2)=ON</code> 紅色、<code>X17(EMS NC)=OFF</code> 急停觸發。</li>
+            <li>開關極性：<code>X13(COS1)=ON</code> 工作模式；<code>X14=ON</code> 指定翻料、<code>X15=ON</code> 連續循環、皆 OFF 為單一循環。</li>
+            <li>雙控制權：預設 <strong>僅監控模式（不送 ForceY）</strong>，可切換 <strong>上位機接管控制模式</strong>。</li>
+            <li>急停保持原則：切斷動力 <code>Y0/Y1/Y2/Y4/Y6/Y7/Y10</code>，<strong>保持 <code>Y3(夾爪夾)</code> 與 <code>Y5(真空吸)</code> 不掉料</strong>；解除後須先原點復歸。</li>
+            <li>計數與模擬：紅料數／黑料數／總計數（附歸零）＋ 內建離線模擬器。</li>
+          </ul>
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s2-2" /><div>
+          <strong>2. 實作 <code>IFx3uPlcTransport</code>、<code>SimulatedFx3uPlcTransport</code>、<code>Station2IoMap</code> 與 <code>Station2Controller</code></strong><br/>
+          將 <code>MainForm</code> 改為 <code>TabControl</code> 雙分頁（分頁 1：I/O 監控測試；分頁 2：機丙第二題儀表板與安全點動）。
+        </div></label>
+      </section>
+
+      <section id="phase25" class="card">
+        <span class="phase-badge">階段二優化</span>
+        <h2>實機測試回饋與安全流程精調</h2>
+
+        <label class="step-item"><input type="checkbox" data-step="s25-1" /><div>
+          <strong>1. 指定模式（翻料功能）實機修正</strong><br/>
+          加入 <code>500ms</code> 夾緊延遲（避免 <code>X4=OFF</code> 瞬間未夾穩就上升）；依當前 <code>X6/X7</code> 決定方向（感應 <code>X6</code> → <code>Y7</code> 反轉至 <code>X7</code>；感應 <code>X7</code> → <code>Y6</code> 正轉至 <code>X6</code>），移除多餘空轉復位並將 <code>X6 || X7</code> 皆納為水平原點。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s25-2" /><div>
+          <strong>2. 新增獨立「動作流程監控與動作 Log」視窗（<code>FlowMonitorForm.cs</code>）</strong><br/>
+          以 4 個分頁條列 <code>復歸</code>、<code>單一</code>、<code>連續</code>、<code>指定</code> 全部步驟，執行時自動切換分頁並高亮 <code>▶ 執行中</code> 步驟，下方附獨立動作 Log（支援清除與匯出 <code>.txt</code>）。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s25-3" /><div>
+          <strong>3. 高 DPI 版面修正與連續模式防夾手延遲</strong><br/>
+          將運轉模式單選鈕與 6 顆操作按鈕改為雙列等比例 <code>TableLayoutPanel</code> 避免高 DPI 裁字；連續模式於 <code>X10(s0)=ON</code> 後加入 <strong>2 秒防夾手延遲</strong> 再重讀感測器啟動。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s25-4" /><div>
+          <strong>4. 設備復歸雙分支安全流程（<code>H1~H7</code>）</strong><br/>
+          於 <code>H3</code> 依 <code>(Y3==ON &amp;&amp; Y4==OFF) || X4==OFF</code> 分流：
+          <ul>
+            <li><strong>夾持中（H4A→H5A→H6A）</strong>：垂直缸上升至 <code>X0</code> → <code>Y6</code> 一律正轉至 <code>X6</code> → 垂直缸下降至 <code>X1</code> 並打開夾爪至 <code>X4</code> → <code>H7</code> 閃滿 3 秒。</li>
+            <li><strong>已打開（H4B→H5B）</strong>：<code>Y2=OFF</code> 迴轉至出料端 <code>X3</code> → <code>Y5=OFF, Y10=ON(300ms)</code> 放料 → <code>H7</code> 閃滿 3 秒。</li>
+          </ul>
+        </div></label>
+      </section>
+
+      <section id="phase3" class="card">
+        <span class="phase-badge">階段三</span>
+        <h2>Three.js 3D 數位孿生（虛實同動＋實機結構還原）</h2>
+
+        <label class="step-item"><input type="checkbox" data-step="s3-1" /><div>
+          <strong>1. 使用 <code>/swarm</code> 並行開發 C# WebSocket 橋接與 Three.js 前端</strong><br/>
+          透過 <code>bridge</code>（.NET 10 內建 <code>HttpListener</code> + <code>/ws</code> 伺服器於 <code>http://localhost:5088/</code>）、<code>scene3d</code>（Three.js 3D 機台＋獨立模擬器）、<code>verifier</code>（建置測試與瀏覽器 WebGL 截圖驗證）並行完成。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s3-2" /><div>
+          <strong>2. 依實機照片與官方 CAD 結構圖（<code>01~09</code>）重構 3D 機台</strong><br/>
+          將旋臂改為<strong>垂直平面 180° 皮帶平行旋臂</strong>（保持吸盤全程垂直），依結構圖還原長條型溝槽基板、灰色開孔配線槽、綠色支撐架、黃色垂直滑台、雙杯 FRL、淺藍色電磁閥組、綠色端子台與雙黃繼電器模組。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s3-3" /><div>
+          <strong>3. 新增出料區貫通中空環與「落料＋沿斜坡滑行」動畫</strong><br/>
+          吸盤於出料端釋放（<code>ps1</code> 由 ON 轉 OFF）時，圓料垂直穿過中空環落到斜坡入口並順斜坡滑至底端擋片停妥。
+        </div></label>
+      </section>
+
+      <section id="phase4" class="card">
+        <span class="phase-badge">階段四</span>
+        <h2>原始碼即時執行行反白（C# ＋ JavaScript）與自動化驗證</h2>
+
+        <label class="step-item"><input type="checkbox" data-step="s4-1" /><div>
+          <strong>1. C# 原始碼逐行反白（<code>FlowMonitorForm</code>）</strong><br/>
+          利用 <code>[CallerFilePath]</code> 與 <code>[CallerLineNumber]</code> 追蹤 <code>Station2Controller.cs</code> 執行行號，於流程視窗右側以亮黃色高對比反白並自動捲動至當前執行行。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s4-2" /><div>
+          <strong>2. 3D 網頁端 C# / JavaScript 原始碼反白面板</strong><br/>
+          於 <code>DigitalTwinBridgeServer</code> 新增 <code>GET /api/source</code> 與 <code>sourceTrace</code> 推播；3D 頁面底部點擊「展開原始碼」即可在 <strong>虛實同動</strong> 反白 <code>Station2Controller.cs</code>、在 <strong>獨立模擬</strong> 反白 <code>app.js</code>。
+        </div></label>
+
+        <label class="step-item"><input type="checkbox" data-step="s4-3" /><div>
+          <strong>3. 建置與完整自動化測試指令</strong>
+          <div class="code-box"><div class="code-box-head"><span>PowerShell</span><button class="copy-btn" type="button" onclick="copyCode(this)">複製</button></div>
+<pre><code>Set-Location 'd:\Antigravity_Temp±210_QuestionType2\FX3UMonitor'
+dotnet build FX3UMonitor.slnx -c Release --nologo
+dotnet test FX3UMonitor.slnx -c Release --no-build --nologo --verbosity normal</code></pre></div>
+        </div></label>
+      </section>
+
+      <section id="io-ref" class="card">
+        <span class="phase-badge">附錄</span>
+        <h2>機電整合丙級第二題 X0~X17 / Y0~Y17 點位速查表</h2>
+        <div class="table-wrap">
+          <table>
+            <tr><th>輸入 X</th><th>符號與說明</th><th>輸出 Y</th><th>符號與說明</th></tr>
+            <tr><td><code>X0</code> / <code>X1</code></td><td><code>a1</code> 垂直缸上端點 / <code>a0</code> 下端點</td><td><code>Y0</code> / <code>Y1</code></td><td><code>A+</code> 垂直上升 / <code>A-</code> 垂直下降</td></tr>
+            <tr><td><code>X2</code> / <code>X3</code></td><td><code>b1</code> 迴轉進料端 / <code>b0</code> 出料端</td><td><code>Y2</code></td><td><code>B</code> 迴轉缸（ON=進料端, OFF=出料端）</td></tr>
+            <tr><td><code>X4</code> / <code>X5</code></td><td><code>c0</code> 夾爪開極限 / <code>ps1</code> 真空壓力</td><td><code>Y3</code> / <code>Y4</code></td><td><code>C+</code> 夾爪夾料 / <code>C-</code> 夾爪放鬆</td></tr>
+            <tr><td><code>X6</code> / <code>X7</code></td><td><code>e1</code> 馬達正轉端 / <code>e0</code> 反轉端</td><td><code>Y5</code> / <code>Y10</code></td><td><code>D+</code> 真空吸取 / <code>D-</code> 真空放料</td></tr>
+            <tr><td><code>X10</code> / <code>X11</code> / <code>X12</code></td><td><code>s0</code> 進料 / <code>s1</code> 姿勢(ON=朝上) / <code>s2</code> 顏色(ON=紅)</td><td><code>Y6</code> / <code>Y7</code></td><td><code>R1</code> 馬達正轉 / <code>R2</code> 馬達反轉</td></tr>
+            <tr><td><code>X13~X17</code></td><td><code>COS1</code> / <code>COS2_L</code> / <code>COS2_R</code> / <code>ST/RST</code> / <code>EMS(NC)</code></td><td><code>Y15</code> / <code>Y16</code> / <code>Y17</code></td><td><code>RL</code> 紅燈 / <code>YL</code> 黃燈 / <code>GL</code> 綠燈</td></tr>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script>
+    
+function copyCode(btn) {
+  const pre = btn.closest('.code-box').querySelector('pre');
+  navigator.clipboard.writeText(pre.innerText).then(() => {
+    const old = btn.textContent;
+    btn.textContent = '已複製 ✓';
+    setTimeout(() => btn.textContent = old, 1400);
+  });
+}
+
+    const KEY = 'fx3u_guide_steps_v1';
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    const boxes = Array.from(document.querySelectorAll('input[type=checkbox][data-step]'));
+    function updateProgress() {
+      const done = boxes.filter(b => b.checked).length;
+      document.getElementById('progress-text').textContent = `${done} / ${boxes.length} 完成`;
+    }
+    boxes.forEach(b => {
+      if (saved[b.dataset.step]) {
+        b.checked = true;
+        b.closest('.step-item').classList.add('done');
+      }
+      b.addEventListener('change', () => {
+        saved[b.dataset.step] = b.checked;
+        localStorage.setItem(KEY, JSON.stringify(saved));
+        b.closest('.step-item').classList.toggle('done', b.checked);
+        updateProgress();
+      });
+    });
+    updateProgress();
+  </script>
+</body>
+</html>

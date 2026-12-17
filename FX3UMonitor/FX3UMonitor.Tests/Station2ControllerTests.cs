@@ -303,12 +303,74 @@ public sealed class Station2ControllerTests
         Assert.Contains("F4", completed);
         Assert.Contains("F5", completed);
         Assert.Contains("F6", completed);
+        Assert.Equal("Station2Controller.cs", ctrl.ActiveSourceFileName);
+        Assert.True(ctrl.ActiveSourceLine > 0);
 
         Assert.NotEmpty(loggedEntries);
         Assert.Contains(ctrl.GetActionLogSnapshot(), line => line.Contains("[F3]"));
 
         ctrl.ClearActionLogs();
         Assert.Empty(ctrl.GetActionLogSnapshot());
+    }
+
+    [Fact]
+    public async Task HomeReturn_GripperClamping_ExecutesBranchA_LiftRotateToX6LowerAndOpen()
+    {
+        var (sim, ctrl) = CreateFastTakeoverRig();
+        await SyncSnapshotAsync(sim, ctrl);
+
+        // 模擬夾爪夾持狀態 (Y3=ON, Y4=OFF, X4=OFF) 且馬達在 X7(e0)
+        await sim.ForceYAsync(Station2IoMap.Y_GripperClose_Cp, true);
+        await SyncSnapshotAsync(sim, ctrl);
+
+        await ctrl.StartHomeReturnAsync();
+        await SyncSnapshotAsync(sim, ctrl);
+
+        IReadOnlySet<string> completed = ctrl.GetCompletedStepIdsSnapshot();
+        Assert.Contains("H4A", completed);
+        Assert.Contains("H5A", completed);
+        Assert.Contains("H6A", completed);
+        Assert.Contains("H7", completed);
+        Assert.DoesNotContain("H4B", completed);
+        Assert.DoesNotContain("H5B", completed);
+
+        // 驗證最後到達 X6(e1)、垂直缸下端 X1(a0)、夾爪張開 X4(c0)、GL 亮
+        Assert.True(ctrl.LatestSnapshot.MotorAtFwd);
+        Assert.True(ctrl.LatestSnapshot.VerticalDown);
+        Assert.True(ctrl.LatestSnapshot.GripperOpen);
+        Assert.True(ctrl.LatestSnapshot.GreenLampOn);
+        Assert.Equal(Station2RunState.Standby, ctrl.RunState);
+    }
+
+    [Fact]
+    public async Task HomeReturn_GripperOpen_ExecutesBranchB_RotaryToX3AndVacuumBlow()
+    {
+        var (sim, ctrl) = CreateFastTakeoverRig();
+        await SyncSnapshotAsync(sim, ctrl);
+
+        // 模擬夾爪已打開 (X4=ON)，但迴轉缸在進料端 (Y2=ON) 且真空吸盤吸住 (Y5=ON)
+        sim.PlaceWorkpiece(isRed: true, openingUp: true);
+        await sim.ForceYAsync(Station2IoMap.Y_RotaryToFeed_B, true);
+        await sim.ForceYAsync(Station2IoMap.Y_VacuumSuck_Dp, true);
+        await SyncSnapshotAsync(sim, ctrl);
+        Assert.True(ctrl.LatestSnapshot.VacuumGripped);
+
+        await ctrl.StartHomeReturnAsync();
+        await SyncSnapshotAsync(sim, ctrl);
+
+        IReadOnlySet<string> completed = ctrl.GetCompletedStepIdsSnapshot();
+        Assert.Contains("H4B", completed);
+        Assert.Contains("H5B", completed);
+        Assert.Contains("H7", completed);
+        Assert.DoesNotContain("H4A", completed);
+        Assert.DoesNotContain("H5A", completed);
+
+        // 驗證迴轉缸回到出料端 X3(b0)、真空吸盤已釋放 (ps1=OFF, Y5=OFF)、GL 亮
+        Assert.True(ctrl.LatestSnapshot.RotaryAtDischarge);
+        Assert.False(ctrl.LatestSnapshot.VacuumGripped);
+        Assert.False(ctrl.LatestSnapshot.VacuumSuckOutput);
+        Assert.True(ctrl.LatestSnapshot.GreenLampOn);
+        Assert.Equal(Station2RunState.Standby, ctrl.RunState);
     }
 
     private sealed class SpyPlcTransport : IFx3uPlcTransport
