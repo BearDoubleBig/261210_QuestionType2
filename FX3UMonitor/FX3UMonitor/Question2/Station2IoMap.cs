@@ -100,6 +100,13 @@ public enum WorkpieceColor
     Black
 }
 
+public enum VisionDetectedClass
+{
+    Null,
+    Red,
+    Black
+}
+
 public enum WorkpiecePosture
 {
     None,

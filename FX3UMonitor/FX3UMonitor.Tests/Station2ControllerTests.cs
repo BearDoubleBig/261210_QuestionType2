@@ -416,6 +416,60 @@ public sealed class Station2ControllerTests
         Assert.Equal(Station2RunState.Standby, ctrl.RunState);
     }
 
+    [Fact]
+    public async Task VisionMode_ControlsLampsForRedBlackNull_AndRestoresStandbyOnStop()
+    {
+        var (sim, ctrl) = CreateFastTakeoverRig();
+        await SyncSnapshotAsync(sim, ctrl);
+
+        // Red -> 亮紅燈 (Y15=ON, Y16=OFF, Y17=OFF)
+        await ctrl.ApplyVisionResultAsync("Red", 0.96);
+        await SyncSnapshotAsync(sim, ctrl);
+        Assert.True(ctrl.IsVisionModeActive);
+        Assert.Equal(VisionDetectedClass.Red, ctrl.VisionClass);
+        Assert.True(ctrl.LatestSnapshot.RedLampOn);
+        Assert.False(ctrl.LatestSnapshot.YellowLampOn);
+        Assert.False(ctrl.LatestSnapshot.GreenLampOn);
+
+        // Black -> 亮黃燈 (Y15=OFF, Y16=ON, Y17=OFF)
+        await ctrl.ApplyVisionResultAsync("Black", 0.92);
+        await SyncSnapshotAsync(sim, ctrl);
+        Assert.Equal(VisionDetectedClass.Black, ctrl.VisionClass);
+        Assert.False(ctrl.LatestSnapshot.RedLampOn);
+        Assert.True(ctrl.LatestSnapshot.YellowLampOn);
+        Assert.False(ctrl.LatestSnapshot.GreenLampOn);
+
+        // NULL / Null (不區分大小寫) -> 不亮燈 (Y15=OFF, Y16=OFF, Y17=OFF)
+        await ctrl.ApplyVisionResultAsync("Null", 0.99);
+        await SyncSnapshotAsync(sim, ctrl);
+        Assert.Equal(VisionDetectedClass.Null, ctrl.VisionClass);
+        Assert.False(ctrl.LatestSnapshot.RedLampOn);
+        Assert.False(ctrl.LatestSnapshot.YellowLampOn);
+        Assert.False(ctrl.LatestSnapshot.GreenLampOn);
+
+        // 停止視覺辨識 -> 恢復原點待機綠燈 (Y17=ON)
+        await ctrl.StopVisionModeAsync();
+        await SyncSnapshotAsync(sim, ctrl);
+        Assert.False(ctrl.IsVisionModeActive);
+        Assert.False(ctrl.LatestSnapshot.RedLampOn);
+        Assert.False(ctrl.LatestSnapshot.YellowLampOn);
+        Assert.True(ctrl.LatestSnapshot.GreenLampOn);
+    }
+
+    [Fact]
+    public async Task VisionMode_InMonitorOnly_NeverSendsForceY()
+    {
+        var spy = new SpyPlcTransport();
+        using var ctrl = new Station2Controller();
+        ctrl.AttachTransport(spy);
+        Assert.Equal(ControlAuthority.MonitorOnly, ctrl.Authority);
+
+        await ctrl.ApplyVisionResultAsync("Red", 0.95);
+        Assert.True(ctrl.IsVisionModeActive);
+        Assert.Equal(VisionDetectedClass.Red, ctrl.VisionClass);
+        Assert.Equal(0, spy.ForceYCallCount);
+    }
+
     private sealed class SpyPlcTransport : IFx3uPlcTransport
     {
         public bool IsConnected => true;

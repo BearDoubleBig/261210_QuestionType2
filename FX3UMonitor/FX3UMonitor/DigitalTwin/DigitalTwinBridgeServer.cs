@@ -27,6 +27,12 @@ public sealed record DigitalTwinSourceTrace(
     string? File,
     int Line);
 
+public sealed record DigitalTwinVisionState(
+    bool Active,
+    string Label,
+    double Confidence,
+    string LampAction);
+
 /// <summary>
 /// 3D 數位孿生（虛實同動）即時狀態快照，序列化後透過 WebSocket (/ws) 與 HTTP (/api/state) 傳送至瀏覽器。
 /// </summary>
@@ -49,7 +55,8 @@ public sealed record DigitalTwinStateSnapshot(
     DigitalTwinWorkpieceState Workpiece,
     DigitalTwinCountsState Counts,
     DigitalTwinLampsState Lamps,
-    DigitalTwinSourceTrace? SourceTrace = null)
+    DigitalTwinSourceTrace? SourceTrace = null,
+    DigitalTwinVisionState? Vision = null)
 {
     public static DigitalTwinStateSnapshot CreateDefault()
     {
@@ -72,7 +79,8 @@ public sealed record DigitalTwinStateSnapshot(
             Workpiece: new DigitalTwinWorkpieceState(false, "none", "none"),
             Counts: new DigitalTwinCountsState(0, 0, 0),
             Lamps: new DigitalTwinLampsState(false, false, false),
-            SourceTrace: new DigitalTwinSourceTrace("Station2Controller.cs", 0));
+            SourceTrace: new DigitalTwinSourceTrace("Station2Controller.cs", 0),
+            Vision: new DigitalTwinVisionState(false, "NULL", 0, "未啟動"));
     }
 
     public static DigitalTwinStateSnapshot FromController(
@@ -134,7 +142,12 @@ public sealed record DigitalTwinStateSnapshot(
             Lamps: new DigitalTwinLampsState(effectiveIo.RedLampOn, effectiveIo.YellowLampOn, effectiveIo.GreenLampOn),
             SourceTrace: new DigitalTwinSourceTrace(
                 controller.ActiveSourceFileName ?? "Station2Controller.cs",
-                controller.ActiveSourceLine));
+                controller.ActiveSourceLine),
+            Vision: new DigitalTwinVisionState(
+                controller.IsVisionModeActive,
+                controller.VisionLabelText,
+                controller.VisionConfidence,
+                controller.IsVisionModeActive ? controller.VisionLampAction : "未啟動"));
     }
 }
 
@@ -147,7 +160,10 @@ public sealed record DigitalTwinCommand(
     string? Posture = null,
     bool? IsRed = null,
     bool? OpeningUp = null,
-    string? Mode = null);
+    string? Mode = null,
+    string? Label = null,
+    double? Confidence = null,
+    string? Authority = null);
 
 /// <summary>
 /// 輕量級本機 HTTP + WebSocket 橋接伺服器（純 .NET 內建 HttpListener，零額外 NuGet 套件）。
@@ -634,6 +650,9 @@ public sealed class DigitalTwinBridgeServer : IDisposable
             TryGetStringProperty(root, "mode", out string? mode);
             TryGetBoolProperty(root, "isRed", out bool? isRed);
             TryGetBoolProperty(root, "openingUp", out bool? openingUp);
+            TryGetStringProperty(root, "label", out string? label);
+            TryGetDoubleProperty(root, "confidence", out double? confidence);
+            TryGetStringProperty(root, "authority", out string? authority);
 
             var command = new DigitalTwinCommand(
                 Action: action.Trim(),
@@ -641,7 +660,10 @@ public sealed class DigitalTwinBridgeServer : IDisposable
                 Posture: posture,
                 IsRed: isRed,
                 OpeningUp: openingUp,
-                Mode: mode);
+                Mode: mode,
+                Label: label,
+                Confidence: confidence,
+                Authority: authority);
 
             CommandReceived?.Invoke(command);
         }
@@ -732,6 +754,24 @@ public sealed class DigitalTwinBridgeServer : IDisposable
                 if (prop.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
                     value = prop.Value.GetBoolean();
+                    return true;
+                }
+            }
+        }
+
+        value = null;
+        return false;
+    }
+
+    private static bool TryGetDoubleProperty(JsonElement obj, string name, out double? value)
+    {
+        foreach (JsonProperty prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetDouble(out double d))
+                {
+                    value = d;
                     return true;
                 }
             }

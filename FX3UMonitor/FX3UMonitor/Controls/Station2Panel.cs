@@ -555,12 +555,23 @@ public sealed class Station2Panel : UserControl
         _lblBlackCount.Text = $"黑料：{_controller.BlackCount}";
         _lblTotalCount.Text = $"總計：{_controller.TotalCount}";
 
+        // 控制權單選鈕同步（避免由 3D 瀏覽器切換控制權時不同步）
+        bool isTakeover = _controller.Authority == ControlAuthority.PcTakeover;
+        if (_rbPcTakeover.Checked != isTakeover)
+        {
+            _rbPcTakeover.Checked = isTakeover;
+        }
+        if (_rbMonitorOnly.Checked == isTakeover)
+        {
+            _rbMonitorOnly.Checked = !isTakeover;
+        }
+
         // 三色塔燈
         SetLampBadgeState(_lblLampRl, snap.RedLampOn, Color.Crimson);
         SetLampBadgeState(_lblLampYl, snap.YellowLampOn, Color.Goldenrod);
         SetLampBadgeState(_lblLampGl, snap.GreenLampOn, Color.FromArgb(22, 163, 74));
 
-        // 實體開關狀態
+        // 實體開關狀態與視覺辨識狀態
         string cos1Text = snap.IsCos1WorkMode ? "工作" : "復歸";
         string cos2Text = snap.PanelMode switch
         {
@@ -569,7 +580,10 @@ public sealed class Station2Panel : UserControl
             _ => "單一"
         };
         string emsText = snap.IsHardwareEmsTripped ? "觸發(OFF)" : "正常(ON)";
-        _lblPanelSwitches.Text = $"實體面板：COS1={cos1Text} | COS2={cos2Text} | EMS={emsText}";
+        string visionText = _controller.IsVisionModeActive
+            ? $" | 📷 視覺={_controller.VisionLabelText} ({_controller.VisionConfidence * 100:0}%)"
+            : string.Empty;
+        _lblPanelSwitches.Text = $"實體面板：COS1={cos1Text} | COS2={cos2Text} | EMS={emsText}{visionText}";
 
         // 按鈕互鎖啟用控制
         bool connected = _controller.RunState != Station2RunState.Disconnected;

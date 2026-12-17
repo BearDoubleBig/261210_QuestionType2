@@ -249,4 +249,64 @@ public sealed class DigitalTwinBridgeTests
         await ws1.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
         await ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
     }
+
+    [Fact]
+    public async Task WebSocket_ReceivesVisionCommands_AndSerializesVisionState()
+    {
+        int port = GetFreePort();
+        using var server = new DigitalTwinBridgeServer(port);
+        var receivedCommands = new List<DigitalTwinCommand>();
+        var gotTwo = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.CommandReceived += cmd =>
+        {
+            lock (receivedCommands)
+            {
+                receivedCommands.Add(cmd);
+                if (receivedCommands.Count >= 2)
+                {
+                    gotTwo.TrySetResult(true);
+                }
+            }
+        };
+        server.Start();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri($"ws://localhost:{port}/ws"), cts.Token);
+
+        _ = await ReceiveWebSocketTextAsync(ws, cts.Token);
+
+        var visionState = DigitalTwinStateSnapshot.CreateDefault() with
+        {
+            Connected = true,
+            Authority = "PcTakeover",
+            Lamps = new DigitalTwinLampsState(false, true, false),
+            Vision = new DigitalTwinVisionState(true, "Black", 0.94, "亮黃燈 (Y16 YL)")
+        };
+        await server.BroadcastStateAsync(visionState, cts.Token);
+
+        string stateMsg = await ReceiveWebSocketTextAsync(ws, cts.Token);
+        using (JsonDocument doc = JsonDocument.Parse(stateMsg))
+        {
+            JsonElement vision = doc.RootElement.GetProperty("vision");
+            Assert.True(vision.GetProperty("active").GetBoolean());
+            Assert.Equal("Black", vision.GetProperty("label").GetString());
+            Assert.Equal(0.94, vision.GetProperty("confidence").GetDouble(), 2);
+            Assert.True(doc.RootElement.GetProperty("lamps").GetProperty("yl").GetBoolean());
+        }
+
+        string cmd1 = """{"type":"command","action":"visionResult","label":"Red","confidence":0.97}""";
+        string cmd2 = """{"type":"command","action":"setAuthority","authority":"PcTakeover"}""";
+        await ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(cmd1)), WebSocketMessageType.Text, true, cts.Token);
+        await ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(cmd2)), WebSocketMessageType.Text, true, cts.Token);
+
+        await gotTwo.Task.WaitAsync(cts.Token);
+        Assert.Equal("visionResult", receivedCommands[0].Action);
+        Assert.Equal("Red", receivedCommands[0].Label);
+        Assert.Equal(0.97, receivedCommands[0].Confidence!.Value, 2);
+        Assert.Equal("setAuthority", receivedCommands[1].Action);
+        Assert.Equal("PcTakeover", receivedCommands[1].Authority);
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
+    }
 }

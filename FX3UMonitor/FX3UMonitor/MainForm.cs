@@ -42,6 +42,7 @@ public sealed class MainForm : Form
     private Button _btnSimulate = null!;
     private Button _btnReadOnce = null!;
     private Button _btnDigitalTwin = null!;
+    private Button _btnVision = null!;
     private CheckBox _chkAutoPoll = null!;
     private Label _lblConnectionStatus = null!;
     private Station2Panel _station2Panel = null!;
@@ -230,15 +231,28 @@ public sealed class MainForm : Form
         _btnDigitalTwin = new Button
         {
             Text = "🌐 3D 數位孿生",
-            Width = 118,
+            Width = 114,
             Height = 29,
             BackColor = Color.FromArgb(13, 148, 136),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 10, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
         _btnDigitalTwin.FlatAppearance.BorderSize = 0;
         _btnDigitalTwin.Click += OnDigitalTwinButtonClick;
+
+        _btnVision = new Button
+        {
+            Text = "📷 視覺辨識",
+            Width = 102,
+            Height = 29,
+            BackColor = Color.FromArgb(217, 119, 6),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(0, 4, 10, 0)
+        };
+        _btnVision.FlatAppearance.BorderSize = 0;
+        _btnVision.Click += OnVisionButtonClick;
 
         _chkAutoPoll = new CheckBox
         {
@@ -281,6 +295,7 @@ public sealed class MainForm : Form
             _btnSimulate,
             _btnReadOnce,
             _btnDigitalTwin,
+            _btnVision,
             _chkAutoPoll,
             lblParams,
             _lblConnectionStatus
@@ -649,6 +664,20 @@ public sealed class MainForm : Form
 
     private void OnDigitalTwinButtonClick(object? sender, EventArgs e)
     {
+        OpenDigitalTwinBrowser(relativePath: null);
+    }
+
+    private void OnVisionButtonClick(object? sender, EventArgs e)
+    {
+        OpenDigitalTwinBrowser(relativePath: "vision.html");
+    }
+
+    private void OpenDigitalTwinBrowser(string? relativePath)
+    {
+        string targetUrl = string.IsNullOrEmpty(relativePath)
+            ? _digitalTwinServer.BaseUrl
+            : $"{_digitalTwinServer.BaseUrl}{relativePath}";
+
         try
         {
             if (!_digitalTwinServer.IsRunning)
@@ -656,7 +685,7 @@ public sealed class MainForm : Form
                 _digitalTwinServer.Start();
             }
 
-            Process.Start(new ProcessStartInfo(_digitalTwinServer.BaseUrl)
+            Process.Start(new ProcessStartInfo(targetUrl)
             {
                 UseShellExecute = true
             });
@@ -664,7 +693,7 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             AppendLog("3D", $"開啟 3D 數位孿生瀏覽器失敗：{ex.Message}");
-            MessageBox.Show(this, $"無法開啟 3D 數位孿生頁面（{_digitalTwinServer.BaseUrl}）：\r\n{ex.Message}", "3D 數位孿生", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, $"無法開啟 3D 數位孿生頁面（{targetUrl}）：\r\n{ex.Message}", "3D 數位孿生", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -780,6 +809,24 @@ public sealed class MainForm : Form
 
                 case "resetcounters":
                     _station2Controller.ResetCounters();
+                    break;
+
+                case "visionresult":
+                    await _station2Controller.ApplyVisionResultAsync(command.Label, command.Confidence ?? 1.0);
+                    await PollPlcStatesAsync();
+                    break;
+
+                case "visionstop":
+                    await _station2Controller.StopVisionModeAsync();
+                    await PollPlcStatesAsync();
+                    break;
+
+                case "setauthority":
+                    ControlAuthority targetAuthority = string.Equals(command.Authority, "PcTakeover", StringComparison.OrdinalIgnoreCase)
+                        ? ControlAuthority.PcTakeover
+                        : ControlAuthority.MonitorOnly;
+                    _station2Controller.SetAuthority(targetAuthority);
+                    await PollPlcStatesAsync();
                     break;
 
                 default:

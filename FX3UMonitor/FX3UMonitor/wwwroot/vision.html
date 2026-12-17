@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FX3U AI 視覺辨識工作站 — Google Teachable Machine</title>
+  <link rel="stylesheet" href="vision.css" />
+</head>
+<body>
+  <div class="vision-app">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge">AI VISION</span>
+        <div class="brand-text">
+          <h1>AI 視覺辨識工作站 — Google Teachable Machine</h1>
+          <span class="brand-sub">即時影像分類驅動 FX3U 三色塔燈（Red→紅燈 / Black→黃燈 / NULL→不亮燈）</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="segmented-control" role="tablist" aria-label="運作模式切換">
+          <button id="btn-mode-live" class="seg-btn" type="button" data-mode="live">虛實同動 (PLC)</button>
+          <button id="btn-mode-sim" class="seg-btn" type="button" data-mode="sim">獨立模擬</button>
+        </div>
+
+        <div id="conn-badge" class="status-pill status-sim">
+          <span class="status-dot"></span>
+          <span id="conn-label">獨立模擬模式</span>
+        </div>
+
+        <a class="nav-switch-btn" href="index.html">🌐 切換至 3D 數位孿生</a>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Workspace -->
+    <main class="workspace">
+      <!-- Left Column: Camera & Teachable Machine Inference -->
+      <section class="panel camera-panel">
+        <div class="panel-header">
+          <div>
+            <h2>📷 攝影機與模型推論</h2>
+            <p class="panel-desc">使用 Google Teachable Machine 影像模型即時辨識物件顏色</p>
+          </div>
+          <span id="vision-state-pill" class="state-pill pill-idle">待機中</span>
+        </div>
+
+        <!-- Model URL -->
+        <div class="model-bar">
+          <label for="vision-model-url">模型網址</label>
+          <input
+            id="vision-model-url"
+            type="text"
+            value="https://teachablemachine.withgoogle.com/models/VijaFLDKY/"
+            placeholder="https://teachablemachine.withgoogle.com/models/.../"
+          />
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="control-bar">
+          <button id="btn-vision-start" class="btn btn-primary" type="button">📷 啟動攝影機辨識</button>
+          <button id="btn-vision-stop" class="btn btn-danger" type="button" disabled>⏹ 停止辨識</button>
+          <label class="btn btn-secondary" for="vision-file-input">🖼 上傳圖片測試</label>
+          <input id="vision-file-input" type="file" accept="image/*" hidden />
+        </div>
+
+        <!-- Large Camera Stage -->
+        <div class="camera-stage">
+          <div id="vision-preview" class="camera-preview">
+            <div class="camera-placeholder">
+              <div class="placeholder-icon">📷</div>
+              <div class="placeholder-title">點擊「啟動攝影機辨識」開始即時視覺檢測</div>
+              <div class="placeholder-sub">若無攝影機，可使用「上傳圖片測試」或右側「快速模擬測試」</div>
+            </div>
+          </div>
+
+          <div id="vision-overlay" class="camera-overlay overlay-null">
+            <div class="overlay-left">
+              <span class="overlay-tag">辨識結果</span>
+              <strong id="overlay-label">NULL</strong>
+            </div>
+            <div class="overlay-right">
+              <span class="overlay-tag">燈號動作</span>
+              <strong id="overlay-lamp">不亮燈</strong>
+            </div>
+          </div>
+        </div>
+
+        <div id="vision-status-text" class="status-line">
+          就緒：載入模型 https://teachablemachine.withgoogle.com/models/VijaFLDKY/
+        </div>
+
+        <!-- Class Probabilities -->
+        <div class="prob-card">
+          <div class="prob-header">
+            <span>即時分類信心度</span>
+            <div class="threshold-box">
+              <label for="vision-threshold">判定門檻：<strong id="vision-threshold-val">80%</strong></label>
+              <input id="vision-threshold" type="range" min="50" max="95" step="5" value="80" />
+            </div>
+          </div>
+
+          <div class="prob-list">
+            <div class="prob-item">
+              <span class="prob-name name-red">Red</span>
+              <div class="prob-track"><div id="prob-bar-red" class="prob-fill fill-red" style="width: 0%"></div></div>
+              <span id="prob-val-red" class="prob-pct">0%</span>
+            </div>
+            <div class="prob-item">
+              <span class="prob-name name-black">Black</span>
+              <div class="prob-track"><div id="prob-bar-black" class="prob-fill fill-black" style="width: 0%"></div></div>
+              <span id="prob-val-black" class="prob-pct">0%</span>
+            </div>
+            <div class="prob-item">
+              <span class="prob-name name-null">Null</span>
+              <div class="prob-track"><div id="prob-bar-null" class="prob-fill fill-null" style="width: 0%"></div></div>
+              <span id="prob-val-null" class="prob-pct">0%</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Signal Tower Lamp & PLC Live Sync -->
+      <section class="right-column">
+        <!-- Authority Warning Banner (only shown in Live mode when MonitorOnly) -->
+        <div id="authority-banner" class="authority-banner hidden">
+          <div>
+            <strong>⚠️ 目前為「僅監控模式」</strong>
+            <p>虛實同動需切換至「上位機接管控制模式」，才能將視覺結果寫入實體 PLC 燈號 (Y15/Y16/Y17)。</p>
+          </div>
+          <button id="btn-takeover" class="btn btn-warning" type="button">立即切換上位機接管</button>
+        </div>
+
+        <!-- Large Signal Tower Visualizer -->
+        <section class="panel tower-panel">
+          <div class="panel-header">
+            <div>
+              <h2>🚦 三色塔燈即時同步</h2>
+              <p class="panel-desc">與 FX3U PLC（Y15 / Y16 / Y17）及 3D 數位孿生同步聯動</p>
+            </div>
+            <span id="authority-pill" class="state-pill pill-sim">獨立模擬</span>
+          </div>
+
+          <div class="tower-layout">
+            <!-- Visual Lamp Stack -->
+            <div class="tower-stack" aria-label="三色塔燈即時狀態">
+              <div class="tower-cap"></div>
+              <div id="tower-rl" class="tower-lens lens-red">
+                <span class="lens-code">Y15</span>
+                <span class="lens-name">紅燈 RL</span>
+              </div>
+              <div id="tower-yl" class="tower-lens lens-yellow">
+                <span class="lens-code">Y16</span>
+                <span class="lens-name">黃燈 YL</span>
+              </div>
+              <div id="tower-gl" class="tower-lens lens-green">
+                <span class="lens-code">Y17</span>
+                <span class="lens-name">綠燈 GL</span>
+              </div>
+              <div class="tower-pole"></div>
+              <div class="tower-base"></div>
+            </div>
+
+            <!-- Rule Mapping Table -->
+            <div class="rule-panel">
+              <h3>視覺 → 燈號控制規則</h3>
+              <div class="rule-list">
+                <div id="rule-red" class="rule-row">
+                  <span class="rule-badge badge-red">Red</span>
+                  <span class="rule-arrow">→</span>
+                  <span class="rule-action">亮紅燈（Y15 RL = ON）</span>
+                </div>
+                <div id="rule-black" class="rule-row">
+                  <span class="rule-badge badge-black">Black</span>
+                  <span class="rule-arrow">→</span>
+                  <span class="rule-action">亮黃燈（Y16 YL = ON）</span>
+                </div>
+                <div id="rule-null" class="rule-row">
+                  <span class="rule-badge badge-null">NULL</span>
+                  <span class="rule-arrow">→</span>
+                  <span class="rule-action">不亮燈（RL / YL / GL 全熄）</span>
+                </div>
+              </div>
+
+              <!-- Quick Test Controls -->
+              <div class="quick-test-box">
+                <span class="quick-title">快速手動測試（支援虛實同動）</span>
+                <div class="quick-btns">
+                  <button class="quick-btn q-red" type="button" data-vision-sim="Red">🔴 測試 Red</button>
+                  <button class="quick-btn q-black" type="button" data-vision-sim="Black">🟡 測試 Black</button>
+                  <button class="quick-btn q-null" type="button" data-vision-sim="NULL">⚫ 測試 NULL</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Activity Log -->
+        <section class="panel log-panel">
+          <div class="panel-header compact">
+            <h2>📋 視覺與虛實同動紀錄</h2>
+            <button id="btn-clear-log" class="link-btn" type="button">清除</button>
+          </div>
+          <ul id="event-log" class="event-log"></ul>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="vision-page.js"></script>
+</body>
+</html>

@@ -99,6 +99,28 @@ public sealed class Station2Controller : IDisposable
     public WorkpiecePosture ActiveWorkpiecePosture => _latchedWorkpiecePosture;
     public Station2IoSnapshot LatestSnapshot { get; private set; } = new(new bool[16], new bool[16]);
 
+    // === Google Teachable Machine 視覺辨識狀態 ===
+    private bool _visionLampsInitialized;
+    private VisionDetectedClass _lastWrittenVisionClass = VisionDetectedClass.Null;
+
+    public bool IsVisionModeActive { get; private set; }
+    public VisionDetectedClass VisionClass { get; private set; } = VisionDetectedClass.Null;
+    public double VisionConfidence { get; private set; }
+
+    public string VisionLabelText => VisionClass switch
+    {
+        VisionDetectedClass.Red => "Red",
+        VisionDetectedClass.Black => "Black",
+        _ => "NULL"
+    };
+
+    public string VisionLampAction => VisionClass switch
+    {
+        VisionDetectedClass.Red => "亮紅燈 (Y15 RL)",
+        VisionDetectedClass.Black => "亮黃燈 (Y16 YL)",
+        _ => "不亮燈 (RL/YL/GL OFF)"
+    };
+
     // 可調時序參數（預設符合 Step2 規範，單元測試可調小加速）
     public int HomeFlashDurationMs { get; set; } = 3000;
     public int ContinuousFeedDelayMs { get; set; } = 3000;
@@ -267,6 +289,10 @@ public sealed class Station2Controller : IDisposable
 
         if (transport is null || !transport.IsConnected)
         {
+            IsVisionModeActive = false;
+            _visionLampsInitialized = false;
+            VisionClass = VisionDetectedClass.Null;
+            VisionConfidence = 0;
             RunState = Station2RunState.Disconnected;
             StepName = "未連線";
         }
@@ -328,6 +354,124 @@ public sealed class Station2Controller : IDisposable
         NotifyStateChanged();
     }
 
+    public static VisionDetectedClass ParseVisionClass(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return VisionDetectedClass.Null;
+        }
+
+        string normalized = label.Trim();
+        if (string.Equals(normalized, "Red", StringComparison.OrdinalIgnoreCase))
+        {
+            return VisionDetectedClass.Red;
+        }
+
+        if (string.Equals(normalized, "Black", StringComparison.OrdinalIgnoreCase))
+        {
+            return VisionDetectedClass.Black;
+        }
+
+        return VisionDetectedClass.Null;
+    }
+
+    /// <summary>
+    /// 套用 Google Teachable Machine 視覺辨識結果並驅動三色塔燈（虛實同動）：
+    /// Red → 亮紅燈 (Y15 RL=ON)；Black → 亮黃燈 (Y16 YL=ON)；NULL → 不亮燈 (RL/YL/GL 皆 OFF)。
+    /// 僅在「上位機接管模式」、非急停且無自動流程執行中時對 PLC 送出 ForceY。
+    /// </summary>
+    public async Task ApplyVisionResultAsync(string? label, double confidence = 1.0, CancellationToken cancellationToken = default)
+    {
+        VisionDetectedClass detected = ParseVisionClass(label);
+        double clampedConfidence = Math.Clamp(confidence, 0.0, 1.0);
+
+        bool wasActive = IsVisionModeActive;
+        VisionDetectedClass previousClass = VisionClass;
+
+        IsVisionModeActive = true;
+        VisionClass = detected;
+        VisionConfidence = clampedConfidence;
+
+        if (IsEmergencyStopActive)
+        {
+            NotifyStateChanged();
+            return;
+        }
+
+        if (IsSequenceRunning)
+        {
+            NotifyStateChanged();
+            return;
+        }
+
+        if (Authority == ControlAuthority.PcTakeover && _transport is { IsConnected: true } transport)
+        {
+            bool targetRl = detected == VisionDetectedClass.Red;
+            bool targetYl = detected == VisionDetectedClass.Black;
+            const bool targetGl = false;
+
+            bool needsWrite = !_visionLampsInitialized
+                || _lastWrittenVisionClass != detected
+                || LatestSnapshot.RedLampOn != targetRl
+                || LatestSnapshot.YellowLampOn != targetYl
+                || LatestSnapshot.GreenLampOn != targetGl;
+
+            if (needsWrite)
+            {
+                await transport.ForceYAsync(Station2IoMap.Y_RedLamp_RL, targetRl, cancellationToken).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_YellowLamp_YL, targetYl, cancellationToken).ConfigureAwait(false);
+                await transport.ForceYAsync(Station2IoMap.Y_GreenLamp_GL, targetGl, cancellationToken).ConfigureAwait(false);
+
+                _visionLampsInitialized = true;
+                _lastWrittenVisionClass = detected;
+
+                if (!wasActive || previousClass != detected)
+                {
+                    Log($"視覺辨識 [{VisionLabelText}] ({clampedConfidence * 100:0.#}%) → {VisionLampAction}");
+                }
+            }
+
+            StepName = $"視覺辨識：{VisionLabelText} → {VisionLampAction}";
+        }
+        else if (!wasActive || previousClass != detected)
+        {
+            Log($"收到視覺辨識 [{VisionLabelText}] ({clampedConfidence * 100:0.#}%)（目前為{Authority}，尚未驅動實體 PLC 燈號）");
+        }
+
+        NotifyStateChanged();
+    }
+
+    /// <summary>
+    /// 關閉視覺辨識模式，並在上位機接管待機狀態下恢復原點待機綠燈。
+    /// </summary>
+    public async Task StopVisionModeAsync(CancellationToken cancellationToken = default)
+    {
+        bool wasActive = IsVisionModeActive;
+        IsVisionModeActive = false;
+        _visionLampsInitialized = false;
+        VisionClass = VisionDetectedClass.Null;
+        VisionConfidence = 0;
+
+        if (Authority == ControlAuthority.PcTakeover &&
+            _transport is { IsConnected: true } transport &&
+            !IsEmergencyStopActive &&
+            !IsSequenceRunning)
+        {
+            bool standbyGl = LatestSnapshot.IsAtMechanicalHome && !RequiresHomeReturn;
+            await transport.ForceYAsync(Station2IoMap.Y_RedLamp_RL, false, cancellationToken).ConfigureAwait(false);
+            await transport.ForceYAsync(Station2IoMap.Y_YellowLamp_YL, false, cancellationToken).ConfigureAwait(false);
+            await transport.ForceYAsync(Station2IoMap.Y_GreenLamp_GL, standbyGl, cancellationToken).ConfigureAwait(false);
+            StepName = standbyGl ? "待機（位於機械原點，可啟動）" : "未位於機械原點，請先執行原點復歸";
+        }
+
+        if (wasActive)
+        {
+            Log("已停止視覺辨識模式");
+        }
+
+        NotifyStateChanged();
+    }
+
     /// <summary>
     /// 由主輪詢迴圈傳入最新 X/Y 狀態快照，更新感測資訊、急停聯鎖與僅監控模式推論。
     /// </summary>
@@ -382,7 +526,12 @@ public sealed class Station2Controller : IDisposable
         // 3. 上位機接管模式（非自動流程執行中時更新待機／需復歸狀態）
         if (!IsSequenceRunning)
         {
-            if (RequiresHomeReturn || !snapshot.IsAtMechanicalHome)
+            if (IsVisionModeActive)
+            {
+                RunState = Station2RunState.Standby;
+                StepName = $"視覺辨識：{VisionLabelText} → {VisionLampAction}";
+            }
+            else if (RequiresHomeReturn || !snapshot.IsAtMechanicalHome)
             {
                 RunState = Station2RunState.NeedsHomeReturn;
                 StepName = RequiresHomeReturn
@@ -406,6 +555,8 @@ public sealed class Station2Controller : IDisposable
     {
         IsSoftwareEmsActive = true;
         RequiresHomeReturn = true;
+        IsVisionModeActive = false;
+        _visionLampsInitialized = false;
         StopActiveSequenceInternal();
 
         RunState = Station2RunState.EmergencyStop;
@@ -450,6 +601,8 @@ public sealed class Station2Controller : IDisposable
     public Task StartHomeReturnAsync()
     {
         EnsureTakeoverReady(requireHome: false);
+        IsVisionModeActive = false;
+        _visionLampsInitialized = false;
         return RunSequenceAsync(Station2RunState.Homing, RunHomeSequenceCoreAsync);
     }
 
@@ -460,6 +613,8 @@ public sealed class Station2Controller : IDisposable
     public Task StartWorkModeAsync(PanelWorkMode mode)
     {
         EnsureTakeoverReady(requireHome: true);
+        IsVisionModeActive = false;
+        _visionLampsInitialized = false;
 
         return mode switch
         {
