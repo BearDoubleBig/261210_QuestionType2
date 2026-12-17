@@ -373,6 +373,49 @@ public sealed class Station2ControllerTests
         Assert.Equal(Station2RunState.Standby, ctrl.RunState);
     }
 
+    [Fact]
+    public async Task SfcBreakpoint_PausesAtStep_SupportsSingleStepAndResume()
+    {
+        var (sim, ctrl) = CreateFastTakeoverRig();
+        await SyncSnapshotAsync(sim, ctrl);
+
+        // 設定 SFC 暫停點於 4'' (指定翻料：垂直缸上升)
+        Assert.True(ctrl.ToggleBreakpoint("4''"));
+        Assert.Contains("4''", ctrl.GetBreakpointsSnapshot());
+
+        Task flipTask = ctrl.StartWorkModeAsync(PanelWorkMode.FlipOnly);
+
+        // 等待程式暫停於 4''
+        DateTime deadline = DateTime.UtcNow.AddSeconds(2);
+        while (!ctrl.IsPausedAtBreakpoint && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(ctrl.IsPausedAtBreakpoint);
+        Assert.Equal("4''", ctrl.PausedSfcStepId);
+        Assert.False(flipTask.IsCompleted);
+
+        // 按「單步執行」：應放行 4'' 並自動暫停於下一步 5''
+        ctrl.StepNextFromBreakpoint();
+        deadline = DateTime.UtcNow.AddSeconds(2);
+        while ((!ctrl.IsPausedAtBreakpoint || ctrl.PausedSfcStepId != "5''") && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.True(ctrl.IsPausedAtBreakpoint);
+        Assert.Equal("5''", ctrl.PausedSfcStepId);
+
+        // 按「繼續執行」：流程應順利跑完回到待機
+        ctrl.ResumeFromBreakpoint();
+        await flipTask;
+
+        Assert.False(ctrl.IsPausedAtBreakpoint);
+        Assert.Equal("1", ctrl.ActiveSfcStepId);
+        Assert.Equal(Station2RunState.Standby, ctrl.RunState);
+    }
+
     private sealed class SpyPlcTransport : IFx3uPlcTransport
     {
         public bool IsConnected => true;

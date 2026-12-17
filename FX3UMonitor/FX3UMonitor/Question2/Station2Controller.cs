@@ -65,12 +65,19 @@ public sealed class Station2Controller : IDisposable
     private readonly object _logSync = new();
     private readonly List<string> _actionLogHistory = [];
     private readonly HashSet<string> _completedStepIds = [];
+    private readonly HashSet<string> _completedSfcStepIds = [];
+    private readonly HashSet<string> _breakpoints = new(StringComparer.Ordinal);
+    private TaskCompletionSource<bool>? _pauseGate;
+    private bool _pauseOnNextStep;
     private const int MaxActionLogEntries = 500;
 
     public ControlAuthority Authority { get; private set; } = ControlAuthority.MonitorOnly;
     public Station2RunState RunState { get; private set; } = Station2RunState.Disconnected;
     public FlowMonitorMode ActiveFlowMode { get; private set; } = FlowMonitorMode.None;
     public string? ActiveStepId { get; private set; }
+    public string ActiveSfcStepId { get; private set; } = "1";
+    public bool IsPausedAtBreakpoint { get; private set; }
+    public string? PausedSfcStepId { get; private set; }
     public string? ActiveSourceFilePath { get; private set; }
     public string? ActiveSourceFileName => string.IsNullOrEmpty(ActiveSourceFilePath) ? null : Path.GetFileName(ActiveSourceFilePath);
     public int ActiveSourceLine { get; private set; }
@@ -131,6 +138,122 @@ public sealed class Station2Controller : IDisposable
         lock (_logSync)
         {
             return new HashSet<string>(_completedStepIds, StringComparer.Ordinal);
+        }
+    }
+
+    public IReadOnlySet<string> GetCompletedSfcStepIdsSnapshot()
+    {
+        lock (_logSync)
+        {
+            return new HashSet<string>(_completedSfcStepIds, StringComparer.Ordinal);
+        }
+    }
+
+    public IReadOnlySet<string> GetBreakpointsSnapshot()
+    {
+        lock (_logSync)
+        {
+            return new HashSet<string>(_breakpoints, StringComparer.Ordinal);
+        }
+    }
+
+    public bool ToggleBreakpoint(string sfcStepId)
+    {
+        bool added;
+        lock (_logSync)
+        {
+            if (_breakpoints.Contains(sfcStepId))
+            {
+                _breakpoints.Remove(sfcStepId);
+                added = false;
+            }
+            else
+            {
+                _breakpoints.Add(sfcStepId);
+                added = true;
+            }
+        }
+
+        Log(added ? $"● 已設定暫停點：SFC 步序 [{sfcStepId}]" : $"○ 已取消暫停點：SFC 步序 [{sfcStepId}]");
+        NotifyStateChanged();
+        return added;
+    }
+
+    public void ClearAllBreakpoints()
+    {
+        lock (_logSync)
+        {
+            _breakpoints.Clear();
+            _pauseOnNextStep = false;
+        }
+        Log("已清除所有 SFC 暫停點");
+        ResumeFromBreakpoint();
+    }
+
+    /// <summary>
+    /// 從暫停點繼續全速執行（直到下一個暫停點或流程結束）。
+    /// </summary>
+    public void ResumeFromBreakpoint()
+    {
+        TaskCompletionSource<bool>? gate;
+        lock (_logSync)
+        {
+            _pauseOnNextStep = false;
+            IsPausedAtBreakpoint = false;
+            PausedSfcStepId = null;
+            gate = _pauseGate;
+            _pauseGate = null;
+        }
+
+        gate?.TrySetResult(true);
+        NotifyStateChanged();
+    }
+
+    /// <summary>
+    /// 單步執行：放行目前暫停的步序，並在進入下一個步序時自動再度暫停。
+    /// </summary>
+    public void StepNextFromBreakpoint()
+    {
+        TaskCompletionSource<bool>? gate;
+        lock (_logSync)
+        {
+            _pauseOnNextStep = true;
+            IsPausedAtBreakpoint = false;
+            PausedSfcStepId = null;
+            gate = _pauseGate;
+            _pauseGate = null;
+        }
+
+        gate?.TrySetResult(true);
+        NotifyStateChanged();
+    }
+
+    private async Task WaitIfBreakpointAsync(string sfcStepId, CancellationToken ct)
+    {
+        TaskCompletionSource<bool>? gate = null;
+        lock (_logSync)
+        {
+            if (_breakpoints.Contains(sfcStepId) || _pauseOnNextStep)
+            {
+                _pauseOnNextStep = false;
+                IsPausedAtBreakpoint = true;
+                PausedSfcStepId = sfcStepId;
+                gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _pauseGate = gate;
+            }
+        }
+
+        if (gate is null)
+        {
+            return;
+        }
+
+        Log($"⏸ 已於 SFC 步序 [{sfcStepId}] 暫停（請按「繼續執行」或「單步執行」）");
+        NotifyStateChanged();
+
+        using (ct.Register(() => gate.TrySetCanceled(ct)))
+        {
+            await gate.Task.ConfigureAwait(false);
         }
     }
 
@@ -286,6 +409,7 @@ public sealed class Station2Controller : IDisposable
         StopActiveSequenceInternal();
 
         RunState = Station2RunState.EmergencyStop;
+        ActiveSfcStepId = "22";
         TraceLine();
         StepName = "急停鎖定（軟體急停觸發）";
         Log("軟體急停觸發：停止運轉，切斷移動動力並保持 Y3(夾爪夾) / Y5(真空吸)");
@@ -548,27 +672,32 @@ public sealed class Station2Controller : IDisposable
 
             if (isGripperClamping)
             {
-                // H4A. 垂直缸上升至上端點 (X0)
-                EnterStep("H4A", "原點復歸[夾持中]：垂直缸上升至上端點 (Y0 A+ → X0 a1)");
+                // H4A. 垂直缸上升至上端點 (X0) -> SFC 23
+                EnterStep("H4A", "原點復歸[夾持中]：垂直缸上升至上端點 (Y0 A+ → X0 a1)", sfcStepId: "23");
+                await WaitIfBreakpointAsync("23", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, false, ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, true, ct).ConfigureAwait(false);
                 await WaitConditionAsync(transport, s => s.VerticalUp, "等待垂直缸到達上端點 (X0 a1)", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, false, ct).ConfigureAwait(false);
 
-                // H5A. 迴轉馬達一律正轉至 X6 感應到位
-                EnterStep("H5A", "原點復歸[夾持中]：迴轉馬達一律正轉至 X6 (Y6 R1 → X6 e1)");
+                // H5A. 迴轉馬達一律正轉至 X6 感應到位 -> SFC 24
+                EnterStep("H5A", "原點復歸[夾持中]：迴轉馬達一律正轉至 X6 (Y6 R1 → X6 e1)", sfcStepId: "24");
+                await WaitIfBreakpointAsync("24", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, false, ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, true, ct).ConfigureAwait(false);
                 await WaitConditionAsync(transport, s => s.MotorAtFwd, "等待馬達正轉到位 (X6 e1)", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, false, ct).ConfigureAwait(false);
 
-                // H6A. 垂直缸下降至下端點 (X1) 並打開夾爪 (X4)
-                EnterStep("H6A", "原點復歸[夾持中]：垂直缸下降 (Y1 A- → X1 a0) 並打開夾爪 (Y4 C- → X4 c0)");
+                // H6A. 垂直缸下降至下端點 (X1) -> SFC 25，再打開夾爪 (X4) -> SFC 26
+                EnterStep("H6A", "原點復歸[夾持中]：垂直缸下降 (Y1 A- → X1 a0)", sfcStepId: "25");
+                await WaitIfBreakpointAsync("25", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, false, ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, true, ct).ConfigureAwait(false);
                 await WaitConditionAsync(transport, s => s.VerticalDown, "等待垂直缸至下端點 (X1 a0)", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, false, ct).ConfigureAwait(false);
 
+                EnterStep("H6A", "原點復歸[夾持中]：打開夾爪 (Y4 C- → X4 c0)", sfcStepId: "26");
+                await WaitIfBreakpointAsync("26", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_GripperClose_Cp, false, ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, true, ct).ConfigureAwait(false);
                 await WaitConditionAsync(transport, s => s.GripperOpen, "等待夾爪張開極限 (X4 c0)", ct).ConfigureAwait(false);
@@ -576,21 +705,24 @@ public sealed class Station2Controller : IDisposable
             }
             else
             {
-                // H4B. 迴轉缸回出料端 (Y2 OFF → X3 b0)
-                EnterStep("H4B", "原點復歸[已打開]：迴轉缸回出料端 (Y2 B=OFF → X3 b0)");
+                // H4B. 迴轉缸回出料端 (Y2 OFF → X3 b0) -> SFC 23'
+                EnterStep("H4B", "原點復歸[已打開]：迴轉缸回出料端 (Y2 B=OFF → X3 b0)", sfcStepId: "23'");
+                await WaitIfBreakpointAsync("23'", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_RotaryToFeed_B, false, ct).ConfigureAwait(false);
                 await WaitConditionAsync(transport, s => s.RotaryAtDischarge, "等待迴轉缸回出料端 (X3 b0)", ct).ConfigureAwait(false);
 
-                // H5B. 真空吸盤放料 (Y5 OFF, Y10 ON 300ms → Y10 OFF)
-                EnterStep("H5B", "原點復歸[已打開]：真空吸盤放料 (Y5 D+=OFF, Y10 D-=ON 300ms)");
+                // H5B. 真空吸盤放料 (Y5 OFF, Y10 ON 300ms → Y10 OFF) -> SFC 24'
+                EnterStep("H5B", "原點復歸[已打開]：真空吸盤放料 (Y5 D+=OFF, Y10 D-=ON 300ms)", sfcStepId: "24'");
+                await WaitIfBreakpointAsync("24'", ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumSuck_Dp, false, ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumBlow_Dm, true, ct).ConfigureAwait(false);
                 await Task.Delay(VacuumBlowDurationMs, ct).ConfigureAwait(false);
                 await transport.ForceYAsync(Station2IoMap.Y_VacuumBlow_Dm, false, ct).ConfigureAwait(false);
             }
 
-            // H7. 確保黃燈閃爍至少 3 秒（符合 Step2 第 93~94 行規範）
-            EnterStep("H7", "原點復歸：確認黃燈閃爍滿 3 秒並回待機");
+            // H7. 確保黃燈閃爍至少 3 秒 -> SFC 27
+            EnterStep("H7", "原點復歸：確認黃燈閃爍滿 3 秒並回待機", sfcStepId: "27");
+            await WaitIfBreakpointAsync("27", ct).ConfigureAwait(false);
             int elapsedMs = (int)(DateTime.UtcNow - startUtc).TotalMilliseconds;
             int remainingMs = HomeFlashDurationMs - elapsedMs;
             if (remainingMs > 0)
@@ -707,7 +839,7 @@ public sealed class Station2Controller : IDisposable
 
         try
         {
-            await ExecuteFlipSubSequenceAsync(transport, "F2", "F3", "F4", "F5", ct).ConfigureAwait(false);
+            await ExecuteFlipSubSequenceAsync(transport, "F2", "F3", "F4", "F5", isFlipOnlyMode: true, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -738,20 +870,23 @@ public sealed class Station2Controller : IDisposable
 
         string colorText = color == WorkpieceColor.Red ? "紅色圓料" : "黑色圓料";
         string postureText = posture == WorkpiecePosture.OpeningUp ? "開口朝上" : "開口朝下";
-        EnterStep($"{stepPrefix}3", $"判讀完成：{colorText} / {postureText}");
+        EnterStep($"{stepPrefix}3", $"判讀完成：{colorText} / {postureText}", sfcStepId: "2");
+        await WaitIfBreakpointAsync("2", ct).ConfigureAwait(false);
 
-        // 黑色圓料：紅燈 RL 以 0.5 秒亮 / 0.5 秒滅閃爍直到排料完成
+        // 黑色圓料：紅燈 RL 以 0.5 秒亮 / 0.5 秒滅閃爍直到排料完成 (SFC 3')
         CancellationTokenSource? blackFlashCts = null;
         Task? blackFlashTask = null;
         if (color == WorkpieceColor.Black)
         {
+            EnterStep($"{stepPrefix}3", "黑色圓料：紅燈 RL 0.5s 閃爍警示", sfcStepId: "3'");
+            await WaitIfBreakpointAsync("3'", ct).ConfigureAwait(false);
             blackFlashCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             blackFlashTask = FlashLampAsync(transport, Station2IoMap.Y_RedLamp_RL, blackFlashCts.Token);
         }
 
         try
         {
-            // 若開口朝下，先以氣壓夾爪夾取並翻轉使開口朝上
+            // 若開口朝下，先以氣壓夾爪夾取並翻轉使開口朝上 (SFC 3~7)
             if (posture == WorkpiecePosture.OpeningDown)
             {
                 await ExecuteFlipSubSequenceAsync(
@@ -760,23 +895,31 @@ public sealed class Station2Controller : IDisposable
                     $"{stepPrefix}5",
                     $"{stepPrefix}6",
                     $"{stepPrefix}7",
+                    isFlipOnlyMode: false,
                     ct).ConfigureAwait(false);
                 _latchedWorkpiecePosture = WorkpiecePosture.OpeningUp;
             }
 
-            // 迴轉旋臂至進料端吸取並送至出料座排料
-            EnterStep($"{stepPrefix}8", $"{colorText}：迴轉缸至進料端 (Y2 B=ON → X2 b1) 並真空吸取 (Y5 D+ → X5 ps1)");
+            // 迴轉旋臂至進料端 (SFC 8) -> 真空吸盤吸取 (SFC 9)
+            EnterStep($"{stepPrefix}8", $"{colorText}：迴轉缸至進料端 (Y2 B=ON → X2 b1)", sfcStepId: "8");
+            await WaitIfBreakpointAsync("8", ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_RotaryToFeed_B, true, ct).ConfigureAwait(false);
             await WaitConditionAsync(transport, s => s.RotaryAtFeed, "等待迴轉缸到達進料端 (b1)", ct).ConfigureAwait(false);
 
+            EnterStep($"{stepPrefix}8", $"{colorText}：真空吸盤吸取 (Y5 D+ → X5 ps1)", sfcStepId: "9");
+            await WaitIfBreakpointAsync("9", ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_VacuumBlow_Dm, false, ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_VacuumSuck_Dp, true, ct).ConfigureAwait(false);
             await WaitConditionAsync(transport, s => s.VacuumGripped, "等待真空壓力開關確認 (ps1)", ct).ConfigureAwait(false);
 
-            EnterStep($"{stepPrefix}9", $"{colorText}：迴轉缸回出料座 (Y2 OFF → X3 b0) 並吹氣排料 (Y10 D-)");
+            // 迴轉缸回出料座 (SFC 10) -> 吹氣排料 (SFC 11)
+            EnterStep($"{stepPrefix}9", $"{colorText}：迴轉缸回出料座 (Y2 OFF → X3 b0)", sfcStepId: "10");
+            await WaitIfBreakpointAsync("10", ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_RotaryToFeed_B, false, ct).ConfigureAwait(false);
             await WaitConditionAsync(transport, s => s.RotaryAtDischarge, "等待迴轉缸到達出料端 (b0)", ct).ConfigureAwait(false);
 
+            EnterStep($"{stepPrefix}9", $"{colorText}：出料座吹氣排料 (Y10 D-)", sfcStepId: "11");
+            await WaitIfBreakpointAsync("11", ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_VacuumSuck_Dp, false, ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_VacuumBlow_Dm, true, ct).ConfigureAwait(false);
             await Task.Delay(VacuumBlowDurationMs, ct).ConfigureAwait(false);
@@ -791,6 +934,8 @@ public sealed class Station2Controller : IDisposable
                 BlackCount++;
             }
 
+            EnterStep(stepPrefix == "S" ? "S10" : "C10", $"完成排料：{colorText}（模式判別／清除記憶）", sfcStepId: "12");
+            await WaitIfBreakpointAsync("12", ct).ConfigureAwait(false);
             Log($"完成排料：{colorText}（紅料={RedCount}、黑料={BlackCount}、總計={TotalCount}）");
             NotifyStateChanged();
         }
@@ -811,9 +956,17 @@ public sealed class Station2Controller : IDisposable
         string upStepId,
         string flipStepId,
         string downReleaseStepId,
+        bool isFlipOnlyMode,
         CancellationToken ct)
     {
-        EnterStep(clampStepId, "翻料動作：氣壓夾爪夾料 (Y3 C+ → X4=OFF + 夾緊延遲)");
+        string sfcClamp = isFlipOnlyMode ? "3''" : "3";
+        string sfcUp = isFlipOnlyMode ? "4''" : "4";
+        string sfcFlip = isFlipOnlyMode ? "5''" : "5";
+        string sfcDown = isFlipOnlyMode ? "6''" : "6";
+        string sfcRelease = isFlipOnlyMode ? "7''" : "7";
+
+        EnterStep(clampStepId, "翻料動作：氣壓夾爪夾料 (Y3 C+ → X4=OFF + 夾緊延遲)", sfcStepId: sfcClamp);
+        await WaitIfBreakpointAsync(sfcClamp, ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, false, ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_GripperClose_Cp, true, ct).ConfigureAwait(false);
         await WaitConditionAsync(transport, s => !s.GripperOpen, "等待夾爪離開全開點 (c0=OFF)", ct).ConfigureAwait(false);
@@ -822,7 +975,8 @@ public sealed class Station2Controller : IDisposable
             await Task.Delay(GripperClampDelayMs, ct).ConfigureAwait(false);
         }
 
-        EnterStep(upStepId, "翻料動作：垂直缸上升至上端點 (Y0 A+ → X0 a1)");
+        EnterStep(upStepId, "翻料動作：垂直缸上升至上端點 (Y0 A+ → X0 a1)", sfcStepId: sfcUp);
+        await WaitIfBreakpointAsync(sfcUp, ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, false, ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, true, ct).ConfigureAwait(false);
         Station2IoSnapshot upSnap = await WaitConditionAsync(transport, s => s.VerticalUp, "等待垂直缸到達上端點 (X0 a1)", ct).ConfigureAwait(false);
@@ -830,8 +984,8 @@ public sealed class Station2Controller : IDisposable
 
         if (upSnap.MotorAtFwd)
         {
-            // 當前感應到 X6 (e1)：執行 Y7 (R2) 反轉至感應到 X7 (e0) 後 OFF
-            EnterStep(flipStepId, "翻料動作：感應到 X6 → 迴轉馬達反轉翻面 (Y7 R2 → X7 e0)");
+            EnterStep(flipStepId, "翻料動作：感應到 X6 → 迴轉馬達反轉翻面 (Y7 R2 → X7 e0)", sfcStepId: sfcFlip);
+            await WaitIfBreakpointAsync(sfcFlip, ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, false, ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, true, ct).ConfigureAwait(false);
             await WaitConditionAsync(transport, s => s.MotorAtRev, "等待馬達反轉到位 (X7 e0)", ct).ConfigureAwait(false);
@@ -839,20 +993,23 @@ public sealed class Station2Controller : IDisposable
         }
         else
         {
-            // 當前感應到 X7 (e0)：執行 Y6 (R1) 正轉至感應到 X6 (e1) 後 OFF
-            EnterStep(flipStepId, "翻料動作：感應到 X7 → 迴轉馬達正轉翻面 (Y6 R1 → X6 e1)");
+            EnterStep(flipStepId, "翻料動作：感應到 X7 → 迴轉馬達正轉翻面 (Y6 R1 → X6 e1)", sfcStepId: sfcFlip);
+            await WaitIfBreakpointAsync(sfcFlip, ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_MotorRev_R2, false, ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, true, ct).ConfigureAwait(false);
             await WaitConditionAsync(transport, s => s.MotorAtFwd, "等待馬達正轉到位 (X6 e1)", ct).ConfigureAwait(false);
             await transport.ForceYAsync(Station2IoMap.Y_MotorFwd_R1, false, ct).ConfigureAwait(false);
         }
 
-        EnterStep(downReleaseStepId, "翻料動作：垂直缸下降 (Y1 A- → X1 a0) 並張開夾爪 (Y4 C- → X4 c0)");
+        EnterStep(downReleaseStepId, "翻料動作：垂直缸下降 (Y1 A- → X1 a0)", sfcStepId: sfcDown);
+        await WaitIfBreakpointAsync(sfcDown, ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_VerticalUp_Ap, false, ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, true, ct).ConfigureAwait(false);
         await WaitConditionAsync(transport, s => s.VerticalDown, "等待垂直缸回下端點 (X1 a0)", ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_VerticalDown_Am, false, ct).ConfigureAwait(false);
 
+        EnterStep(downReleaseStepId, "翻料動作：氣壓夾爪放鬆張開 (Y4 C- → X4 c0)", sfcStepId: sfcRelease);
+        await WaitIfBreakpointAsync(sfcRelease, ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_GripperClose_Cp, false, ct).ConfigureAwait(false);
         await transport.ForceYAsync(Station2IoMap.Y_GripperOpen_Cm, true, ct).ConfigureAwait(false);
         await WaitConditionAsync(transport, s => s.GripperOpen, "等待夾爪張開極限 (X4 c0)", ct).ConfigureAwait(false);
@@ -1025,9 +1182,13 @@ public sealed class Station2Controller : IDisposable
         lock (_logSync)
         {
             _completedStepIds.Clear();
+            _completedSfcStepIds.Clear();
+            IsPausedAtBreakpoint = false;
+            PausedSfcStepId = null;
         }
         ActiveFlowMode = mode;
         ActiveStepId = null;
+        ActiveSfcStepId = mode == FlowMonitorMode.HomeReturn ? "22" : "1";
         NotifyStateChanged();
     }
 
@@ -1037,8 +1198,10 @@ public sealed class Station2Controller : IDisposable
         {
             _completedStepIds.Clear();
             _completedStepIds.Add(keepCompletedStepId);
+            _completedSfcStepIds.Clear();
         }
         ActiveStepId = null;
+        ActiveSfcStepId = "2";
     }
 
     private void TraceLine([CallerFilePath] string sourceFile = "", [CallerLineNumber] int sourceLine = 0)
@@ -1050,6 +1213,7 @@ public sealed class Station2Controller : IDisposable
     private void EnterStep(
         string stepId,
         string description,
+        string? sfcStepId = null,
         [CallerFilePath] string sourceFile = "",
         [CallerLineNumber] int sourceLine = 0)
     {
@@ -1059,7 +1223,15 @@ public sealed class Station2Controller : IDisposable
             {
                 _completedStepIds.Add(ActiveStepId);
             }
+            if (!string.IsNullOrEmpty(sfcStepId) && !string.IsNullOrEmpty(ActiveSfcStepId) && ActiveSfcStepId != sfcStepId)
+            {
+                _completedSfcStepIds.Add(ActiveSfcStepId);
+            }
             ActiveStepId = stepId;
+            if (!string.IsNullOrEmpty(sfcStepId))
+            {
+                ActiveSfcStepId = sfcStepId;
+            }
             ActiveSourceFilePath = sourceFile;
             ActiveSourceLine = sourceLine;
         }
@@ -1077,7 +1249,14 @@ public sealed class Station2Controller : IDisposable
             {
                 _completedStepIds.Add(ActiveStepId);
             }
+            if (!string.IsNullOrEmpty(ActiveSfcStepId))
+            {
+                _completedSfcStepIds.Add(ActiveSfcStepId);
+            }
             ActiveStepId = null;
+            ActiveSfcStepId = "1";
+            IsPausedAtBreakpoint = false;
+            PausedSfcStepId = null;
         }
 
         StepName = summary;

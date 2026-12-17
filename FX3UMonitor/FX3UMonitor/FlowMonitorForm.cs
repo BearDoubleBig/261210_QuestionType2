@@ -17,6 +17,7 @@ public sealed class FlowMonitorForm : Form
     private CheckBox _chkAutoSwitchTab = null!;
     private TextBox _txtActionLog = null!;
     private SourceTraceForm? _sourceTraceForm;
+    private SfcCanvasForm? _sfcCanvasForm;
 
     public FlowMonitorForm(Station2Controller controller)
     {
@@ -50,18 +51,19 @@ public sealed class FlowMonitorForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
 
-        // 1. 頂部即時步驟橫幅 + 獨立開啟 C# 原始碼視窗按鈕
+        // 1. 頂部即時步驟橫幅 + 獨立開啟「向量 SFC 流程圖」與「C# 原始碼視窗」按鈕
         var bannerPanel = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 3,
+            ColumnCount = 4,
             RowCount = 1,
             BackColor = Color.FromArgb(30, 41, 59),
             Padding = new Padding(10, 4, 10, 4)
         };
         bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 168));
-        bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 196));
+        bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
+        bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 178));
+        bannerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 184));
 
         _lblCurrentBanner = new Label
         {
@@ -81,6 +83,19 @@ public sealed class FlowMonitorForm : Form
             TextAlign = ContentAlignment.MiddleRight
         };
 
+        var btnOpenSfc = new Button
+        {
+            Text = "📐 向量 SFC 流程圖",
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(124, 58, 237),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold),
+            Margin = new Padding(8, 3, 0, 3)
+        };
+        btnOpenSfc.FlatAppearance.BorderSize = 0;
+        btnOpenSfc.Click += OnOpenSfcWindowClick;
+
         var btnOpenSource = new Button
         {
             Text = "💻 開啟 C# 原始碼視窗",
@@ -96,7 +111,8 @@ public sealed class FlowMonitorForm : Form
 
         bannerPanel.Controls.Add(_lblCurrentBanner, 0, 0);
         bannerPanel.Controls.Add(_chkAutoSwitchTab, 1, 0);
-        bannerPanel.Controls.Add(btnOpenSource, 2, 0);
+        bannerPanel.Controls.Add(btnOpenSfc, 2, 0);
+        bannerPanel.Controls.Add(btnOpenSource, 3, 0);
 
         // 2. 中間滿版 4 模式步驟分頁
         _tabModes = new TabControl { Dock = DockStyle.Fill };
@@ -161,6 +177,24 @@ public sealed class FlowMonitorForm : Form
         root.Controls.Add(logGroup, 0, 2);
 
         Controls.Add(root);
+    }
+
+    private void OnOpenSfcWindowClick(object? sender, EventArgs e)
+    {
+        if (_sfcCanvasForm is null || _sfcCanvasForm.IsDisposed)
+        {
+            _sfcCanvasForm = new SfcCanvasForm(_controller);
+            _sfcCanvasForm.Show(Owner ?? this);
+        }
+        else
+        {
+            if (_sfcCanvasForm.WindowState == FormWindowState.Minimized)
+            {
+                _sfcCanvasForm.WindowState = FormWindowState.Normal;
+            }
+            _sfcCanvasForm.BringToFront();
+            _sfcCanvasForm.Focus();
+        }
     }
 
     private void OnOpenSourceWindowClick(object? sender, EventArgs e)
@@ -360,6 +394,10 @@ public sealed class FlowMonitorForm : Form
         if (_sourceTraceForm is { IsDisposed: false })
         {
             _sourceTraceForm.Close();
+        }
+        if (_sfcCanvasForm is { IsDisposed: false })
+        {
+            _sfcCanvasForm.Close();
         }
         base.OnFormClosing(e);
     }
