@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using FX3UMonitor.Controls;
 using FX3UMonitor.DigitalTwin;
+using FX3UMonitor.Epson;
 using FX3UMonitor.Plc;
 using FX3UMonitor.Question2;
 
@@ -28,6 +29,9 @@ public sealed class MainForm : Form
         httpsPort: DigitalTwinBridgeServer.DefaultHttpsPort,
         enableHttps: true,
         allowRemoteConnections: true);
+    private readonly EpsonRcBridgeServer _epsonBridgeServer = new(
+        port: EpsonRcBridgeServer.DefaultPort,
+        allowRemoteConnections: true);
     private readonly System.Windows.Forms.Timer _pollTimer = new();
     private readonly ToolTip _toolTip = new();
     private WebServerForm? _webServerForm;
@@ -50,18 +54,21 @@ public sealed class MainForm : Form
     private Button _btnVision = null!;
     private Button _btnWebServer = null!;
     private CheckBox _chkAutoPoll = null!;
+    private CheckBox _chkEpsonAutoContinue = null!;
     private Label _lblConnectionStatus = null!;
     private Station2Panel _station2Panel = null!;
     private TextBox _txtLog = null!;
 
     private bool _isPollingBusy;
     private bool _isCommandBusy;
+    private bool _prevFeedHasPart;
 
     public MainForm()
     {
         InitializeUi();
         InitializePlc();
         InitializeDigitalTwin();
+        InitializeEpsonBridge();
         RefreshAvailablePorts();
         BroadcastDigitalTwinState();
     }
@@ -89,6 +96,24 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             OnPlcCommunicationLogged("WEB", $"Web Server (HTTP {_digitalTwinServer.Port} / HTTPS {_digitalTwinServer.HttpsPort}) 啟動失敗：{ex.Message}");
+        }
+    }
+
+    private void InitializeEpsonBridge()
+    {
+        _epsonBridgeServer.BridgeLogged += msg => OnPlcCommunicationLogged("EPS", msg);
+        _epsonBridgeServer.ReadyStatusProvider = GetEpsonReadyStatus;
+        _epsonBridgeServer.PlacePartHandler = HandleEpsonPlacePartFromTcpAsync;
+        _epsonBridgeServer.ClearPartHandler = HandleEpsonClearPartFromTcpAsync;
+        _epsonBridgeServer.CycleDoneStatusProvider = GetEpsonCycleDoneStatus;
+
+        try
+        {
+            _epsonBridgeServer.Start();
+        }
+        catch (Exception ex)
+        {
+            OnPlcCommunicationLogged("EPS", $"Epson RC+ 7.0 TCP Bridge (:{_epsonBridgeServer.Port}) 啟動失敗：{ex.Message}");
         }
     }
 
@@ -288,12 +313,22 @@ public sealed class MainForm : Form
             }
         };
 
+        _chkEpsonAutoContinue = new CheckBox
+        {
+            Text = $"🤖 Epson 自動續動 (:{EpsonRcBridgeServer.DefaultPort})",
+            Checked = true,
+            AutoSize = true,
+            ForeColor = Color.FromArgb(15, 118, 110),
+            Margin = new Padding(0, 8, 10, 0)
+        };
+        _toolTip.SetToolTip(_chkEpsonAutoContinue, "啟用後，當 Epson RC+ 7.0 放入工件或進料倉 s0 感測到工件時，自動續動數位孿生單一循環。");
+
         var lblParams = new Label
         {
-            Text = "參數：9600, 7, Even, 1",
+            Text = "9600,7,E,1",
             AutoSize = true,
             ForeColor = Color.FromArgb(71, 85, 105),
-            Margin = new Padding(0, 9, 10, 0)
+            Margin = new Padding(0, 9, 8, 0)
         };
 
         _lblConnectionStatus = new Label
@@ -317,6 +352,7 @@ public sealed class MainForm : Form
             _btnVision,
             _btnWebServer,
             _chkAutoPoll,
+            _chkEpsonAutoContinue,
             lblParams,
             _lblConnectionStatus
         ]);
@@ -553,8 +589,26 @@ public sealed class MainForm : Form
         }
 
         _activeTransport = null;
+        _prevFeedHasPart = false;
         ResetAllIndicators();
         UpdateUiConnectionState();
+    }
+
+    private async Task StartSimulatedPlcAsync()
+    {
+        DisconnectActiveTransport();
+        _simPlcClient.ResetToMechanicalHome();
+        _simPlcClient.Connect();
+        _activeTransport = _simPlcClient;
+        _station2Panel.SetSimulator(_simPlcClient);
+        _station2Controller.AttachTransport(_activeTransport);
+        UpdateUiConnectionState();
+
+        await PollPlcStatesAsync();
+        if (_chkAutoPoll.Checked)
+        {
+            _pollTimer.Start();
+        }
     }
 
     private async Task PollPlcStatesAsync()
@@ -576,6 +630,23 @@ public sealed class MainForm : Form
             var snapshot = new Station2IoSnapshot(xStates, yStates);
             await _station2Controller.ProcessIoSnapshotAsync(snapshot);
             BroadcastDigitalTwinState(xStates, yStates);
+
+            // 入料倉感測器 s0 上升緣自動續動（支援實體 PLC 與 Epson RC+ 7.0 連動）
+            bool hasPartNow = snapshot.HasPart;
+            if (_chkEpsonAutoContinue.Checked
+                && hasPartNow
+                && !_prevFeedHasPart
+                && _station2Controller.Authority == ControlAuthority.PcTakeover
+                && !_station2Controller.IsSequenceRunning
+                && !_station2Controller.IsEmergencyStopActive
+                && !_station2Controller.RequiresHomeReturn
+                && snapshot.IsAtMechanicalHome)
+            {
+                AppendLog("EPS", "偵測到入料倉有工件 (X10 s0 ON) -> 自動續動數位孿生單一循環");
+                _ = _station2Controller.StartWorkModeAsync(PanelWorkMode.SingleCycle);
+            }
+
+            _prevFeedHasPart = hasPartNow;
         }
         catch (Exception ex)
         {
@@ -925,6 +996,151 @@ public sealed class MainForm : Form
         _txtLog.AppendText($"[{timestamp}] [{tag,-3}] {message}{Environment.NewLine}");
     }
 
+    private EpsonReadyStatus GetEpsonReadyStatus()
+    {
+        if (_station2Controller.IsEmergencyStopActive)
+        {
+            return new EpsonReadyStatus(false, "EMS_ACTIVE");
+        }
+
+        if (_station2Controller.IsSequenceRunning)
+        {
+            return new EpsonReadyStatus(false, "CYCLE_RUNNING");
+        }
+
+        if (_activeTransport is { IsConnected: true })
+        {
+            Station2IoSnapshot io = _station2Controller.LatestSnapshot;
+            if (io.HasPart)
+            {
+                return new EpsonReadyStatus(false, "FEED_OCCUPIED");
+            }
+
+            if (!io.IsAtMechanicalHome)
+            {
+                return new EpsonReadyStatus(false, "NOT_AT_HOME");
+            }
+        }
+
+        return new EpsonReadyStatus(true, "OK");
+    }
+
+    private EpsonCycleDoneStatus GetEpsonCycleDoneStatus()
+    {
+        bool isDone = !_station2Controller.IsSequenceRunning
+            && !_station2Controller.LatestSnapshot.HasPart
+            && _station2Controller.LatestSnapshot.IsAtMechanicalHome;
+
+        return new EpsonCycleDoneStatus(
+            IsDone: isDone,
+            RedCount: _station2Controller.RedCount,
+            BlackCount: _station2Controller.BlackCount,
+            TotalCount: _station2Controller.TotalCount,
+            StepName: _station2Controller.StepName);
+    }
+
+    private Task<EpsonPlacePartResult> HandleEpsonPlacePartFromTcpAsync(EpsonPlacePartRequest req)
+    {
+        if (IsDisposed)
+        {
+            return Task.FromResult(new EpsonPlacePartResult(false, false, "FORM_DISPOSED"));
+        }
+
+        var tcs = new TaskCompletionSource<EpsonPlacePartResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BeginInvoke(async () =>
+        {
+            try
+            {
+                EpsonPlacePartResult result = await HandleEpsonPlacePartOnUiAsync(req);
+                tcs.TrySetResult(result);
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetResult(new EpsonPlacePartResult(false, false, ex.Message));
+            }
+        });
+        return tcs.Task;
+    }
+
+    private async Task<EpsonPlacePartResult> HandleEpsonPlacePartOnUiAsync(EpsonPlacePartRequest req)
+    {
+        if (_activeTransport is not { IsConnected: true })
+        {
+            AppendLog("EPS", "收到 Epson 入料通知但尚未連線，自動啟動「離線模擬」以接續數位孿生。");
+            await StartSimulatedPlcAsync();
+        }
+
+        if (_station2Controller.IsEmergencyStopActive)
+        {
+            return new EpsonPlacePartResult(false, false, "EMS_ACTIVE");
+        }
+
+        if (ReferenceEquals(_activeTransport, _simPlcClient) && _simPlcClient.IsConnected)
+        {
+            _simPlcClient.PlaceWorkpiece(req.IsRed, req.OpeningUp);
+            AppendLog("EPS", $"Epson RC+ 7.0 已放入工件：{req.RawColor} / {req.RawPosture} -> 同步至機丙二入料倉");
+        }
+        else
+        {
+            AppendLog("EPS", $"Epson RC+ 7.0 回報已放入實體工件：{req.RawColor} / {req.RawPosture}");
+        }
+
+        if (_chkEpsonAutoContinue.Checked && _station2Controller.Authority != ControlAuthority.PcTakeover)
+        {
+            _station2Controller.SetAuthority(ControlAuthority.PcTakeover);
+            AppendLog("EPS", "自動切換至「上位機接管控制模式」以執行數位孿生續動。");
+        }
+
+        // 防止 PollPlcStatesAsync 重複觸發上升緣，改由本流程精準啟動一次
+        _prevFeedHasPart = true;
+        await PollPlcStatesAsync();
+
+        bool autoStarted = false;
+        if (_chkEpsonAutoContinue.Checked
+            && !_station2Controller.IsSequenceRunning
+            && !_station2Controller.IsEmergencyStopActive)
+        {
+            autoStarted = true;
+            AppendLog("EPS", "Epson 入料完成 -> 自動續動數位孿生單一循環 (SingleCycle)");
+            _ = _station2Controller.StartWorkModeAsync(PanelWorkMode.SingleCycle);
+        }
+
+        BroadcastDigitalTwinState();
+        return new EpsonPlacePartResult(true, autoStarted, "OK");
+    }
+
+    private Task<bool> HandleEpsonClearPartFromTcpAsync()
+    {
+        if (IsDisposed)
+        {
+            return Task.FromResult(false);
+        }
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        BeginInvoke(async () =>
+        {
+            try
+            {
+                if (ReferenceEquals(_activeTransport, _simPlcClient) && _simPlcClient.IsConnected)
+                {
+                    _simPlcClient.ClearWorkpiece();
+                    _prevFeedHasPart = false;
+                    await PollPlcStatesAsync();
+                    tcs.TrySetResult(true);
+                }
+                else
+                {
+                    tcs.TrySetResult(false);
+                }
+            }
+            catch
+            {
+                tcs.TrySetResult(false);
+            }
+        });
+        return tcs.Task;
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         _pollTimer.Stop();
@@ -933,6 +1149,7 @@ public sealed class MainForm : Form
         _station2Controller.StateChanged -= OnStation2StateChanged;
         _digitalTwinServer.CommandReceived -= OnDigitalTwinCommandReceived;
         _digitalTwinServer.Dispose();
+        _epsonBridgeServer.Dispose();
         _station2Controller.Dispose();
         _realPlcClient.CommunicationLogged -= OnPlcCommunicationLogged;
         _simPlcClient.CommunicationLogged -= OnPlcCommunicationLogged;

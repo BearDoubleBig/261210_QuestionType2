@@ -1,0 +1,165 @@
+{
+  "project": "FX3UMonitor Station 2 Digital Twin (機電整合丙級第二題)",
+  "sourceScene": "../FX3UMonitor/FX3UMonitor/wwwroot/station2-scene.js",
+  "cadTool": "FreeCAD 26.3.0",
+  "coordinateSystem": {
+    "units": "mm",
+    "upAxis": "+Z",
+    "handedness": "right-handed",
+    "scaleFromThreeJs": 100.0,
+    "threeJsToCad": {
+      "X_cad": "X_3js * 100.0",
+      "Y_cad": "-Z_3js * 100.0",
+      "Z_cad": "Y_3js * 100.0",
+      "note": "Pure rigid rotation R_x(+90 deg), det = +1, no mirroring."
+    },
+    "cadToThreeJsLoader": {
+      "rotationX_rad": -1.5707963267948966,
+      "scale": 0.01
+    }
+  },
+  "overallBoundingBoxMm": {
+    "x": [-420.0, 420.0],
+    "y": [-190.0, 190.0],
+    "z": [-42.0, 330.5],
+    "size": [840.0, 380.0, 372.5]
+  },
+  "staticBase": {
+    "step": "output/step/00_StaticBase.step",
+    "stl": "output/stl/00_StaticBase.stl",
+    "originMm": [0.0, 0.0, 0.0]
+  },
+  "kinematicLinks": [
+    {
+      "id": "M1_VerticalSlideCarriage",
+      "parent": "00_StaticBase",
+      "step": "output/step/M1_VerticalSlideCarriage.step",
+      "stl": "output/stl/M1_VerticalSlideCarriage.stl",
+      "mountOriginMm": [-58.0, -72.0, 140.0],
+      "joint": {
+        "type": "prismatic",
+        "axis": [0, 0, 1],
+        "homeMm": 0.0,
+        "minMm": 0.0,
+        "maxMm": 94.0,
+        "worldZRangeMm": [140.0, 234.0],
+        "plcOutputs": { "up": "Y0 (A+)", "down": "Y1 (A-)" },
+        "plcInputs": { "topLimit": "X0 (a1)", "bottomLimit": "X1 (a0)" }
+      }
+    },
+    {
+      "id": "M2_FlipGripperBody",
+      "parent": "M1_VerticalSlideCarriage",
+      "step": "output/step/M2_FlipGripperBody.step",
+      "stl": "output/stl/M2_FlipGripperBody.stl",
+      "mountOffsetFromParentMm": [-167.0, 0.0, 0.0],
+      "joint": {
+        "type": "revolute",
+        "axis": [1, 0, 0],
+        "homeDeg": 0.0,
+        "minDeg": 0.0,
+        "maxDeg": 180.0,
+        "plcOutputs": { "fwd180": "Y6 (R1)", "rev0": "Y7 (R2)" },
+        "plcInputs": { "at180": "X6 (e1)", "at0": "X7 (e0)" }
+      }
+    },
+    {
+      "id": "M3a_GripperJawFront",
+      "parent": "M2_FlipGripperBody",
+      "step": "output/step/M3a_GripperJawFront.step",
+      "stl": "output/stl/M3a_GripperJawFront.stl",
+      "mountOffsetFromParentMm": [0.0, -44.0, 0.0],
+      "joint": {
+        "type": "prismatic",
+        "axis": [0, 1, 0],
+        "openOffsetMm": 0.0,
+        "clampedOffsetMm": 16.0,
+        "localYRangeMm": [-44.0, -28.0],
+        "plcOutputs": { "close": "Y3 (C+)", "open": "Y4 (C-)" },
+        "plcInputs": { "openLimit": "X4 (c0)" }
+      }
+    },
+    {
+      "id": "M3b_GripperJawBack",
+      "parent": "M2_FlipGripperBody",
+      "step": "output/step/M3b_GripperJawBack.step",
+      "stl": "output/stl/M3b_GripperJawBack.stl",
+      "mountOffsetFromParentMm": [0.0, 44.0, 0.0],
+      "joint": {
+        "type": "prismatic",
+        "axis": [0, -1, 0],
+        "openOffsetMm": 0.0,
+        "clampedOffsetMm": 16.0,
+        "localYRangeMm": [44.0, 28.0],
+        "plcOutputs": { "close": "Y3 (C+)", "open": "Y4 (C-)" },
+        "plcInputs": { "openLimit": "X4 (c0)" }
+      }
+    },
+    {
+      "id": "M4_RotarySwingArm",
+      "parent": "00_StaticBase",
+      "step": "output/step/M4_RotarySwingArm.step",
+      "stl": "output/stl/M4_RotarySwingArm.stl",
+      "mountOriginMm": [-275.0, 3.0, 218.0],
+      "joint": {
+        "type": "revolute",
+        "axis": [1, 0, 0],
+        "homeDeg": 0.0,
+        "dischargeDeg": 0.0,
+        "feedDeg": 180.0,
+        "note": "Positive +X rotation swings arm UP (+Z) and OVER from Discharge (+Y) to Feed (-Y).",
+        "plcOutputs": { "toFeed": "Y2 (B)" },
+        "plcInputs": { "atFeed": "X2 (b1)", "atDischarge": "X3 (b0)" }
+      }
+    },
+    {
+      "id": "M5_SuctionHead",
+      "parent": "M4_RotarySwingArm",
+      "step": "output/step/M5_SuctionHead.step",
+      "stl": "output/stl/M5_SuctionHead.stl",
+      "mountOffsetFromParentMm": [0.0, 75.0, 0.0],
+      "joint": {
+        "type": "revolute_mimic",
+        "axis": [1, 0, 0],
+        "mimicParent": "M4_RotarySwingArm",
+        "multiplier": -1.0,
+        "note": "Belt-driven counter-rotation keeps suction head strictly vertical."
+      }
+    },
+    {
+      "id": "M6_SuctionCup",
+      "parent": "M5_SuctionHead",
+      "step": "output/step/M6_SuctionCup.step",
+      "stl": "output/stl/M6_SuctionCup.stl",
+      "mountOffsetFromParentMm": [50.0, 0.0, -10.0],
+      "joint": {
+        "type": "prismatic",
+        "axis": [0, 0, 1],
+        "homeMm": 0.0,
+        "pickDropMm": -5.0,
+        "plcOutputs": { "suck": "Y5 (D+)", "blow": "Y10 (D-)" },
+        "plcInputs": { "vacuumSwitch": "X5 (ps1)" }
+      }
+    }
+  ],
+  "workpiece": {
+    "id": "M7_Workpiece",
+    "step": "output/step/M7_Workpiece.step",
+    "stl": "output/stl/M7_Workpiece.stl",
+    "dimensionsMm": {
+      "outerDiameter": 54.0,
+      "innerCavityDiameter": 38.88,
+      "height": 44.0,
+      "bottomThickness": 8.0
+    },
+    "stationCentersMm": {
+      "feedNest": [-225.0, -72.0, 140.0],
+      "dischargeRing": [-225.0, 78.0, 140.0],
+      "suctionCupAttachOffset": [0.0, 0.0, -68.0]
+    },
+    "postureRotationDeg": {
+      "openingUp": [0, 0, 0],
+      "openingDown": [180, 0, 0]
+    }
+  }
+}

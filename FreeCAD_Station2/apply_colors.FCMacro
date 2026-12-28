@@ -1,0 +1,22 @@
+# -*- coding: utf-8 -*-
+"""
+FreeCAD 26.3 GUI Macro: Apply Station 2 Digital Twin Colors & Optionally Export Colored STEP
+Usage:
+  1. Open output/Station2_DigitalTwin.FCStd in FreeCAD 26.3 GUI.
+  2. Run this macro (Macro -> Macros -> Execute).
+  3. All 99 solid parts will display the exact CAD module colors from station2-scene.js.
+"""
+import FreeCAD
+
+doc = FreeCAD.ActiveDocument
+if doc is None:
+    FreeCAD.Console.PrintError("Please open Station2_DigitalTwin.FCStd first.\n")
+else:
+    count = 0
+    for obj in doc.Objects:
+        if hasattr(obj, "DisplayColor") and getattr(obj, "ViewObject", None) is not None:
+            c = obj.DisplayColor
+            obj.ViewObject.ShapeColor = (c[0], c[1], c[2])
+            count += 1
+    doc.recompute()
+    FreeCAD.Console.PrintMessage(f"[OK] Applied CAD colors to {count} solid features.\n")
