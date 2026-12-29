@@ -4,7 +4,9 @@ using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using FX3UMonitor.Ollama;
 using FX3UMonitor.Question2;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -173,13 +175,14 @@ public sealed record DigitalTwinCommand(
 /// <summary>
 /// 內建 Kestrel Web Server（純 .NET 內建 Microsoft.AspNetCore.App，無需系統管理員權限）。
 /// 支援 HTTP + HTTPS (TLS 自簽憑證)、區域網路遠端連線 (0.0.0.0)、靜態網頁 (wwwroot)、
-/// GET /api/state、GET /api/server-info 與 /ws (ws:// 與 wss://) 雙向虛實同動通訊。
+/// GET /api/state、GET /api/server-info、Ollama RESTful API 代理 (/api/ollama/tags、/api/ollama/generate、/api/ollama/chat) 與 /ws (ws:// 與 wss://) 雙向虛實同動通訊。
 /// </summary>
 public sealed class DigitalTwinBridgeServer : IDisposable
 {
     public const int DefaultPort = 5088;
     public const int DefaultHttpsPort = 5443;
     private const int MaxIncomingMessageBytes = 64 * 1024;
+    private const int MaxApiRequestBodyBytes = 1024 * 1024;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -203,6 +206,8 @@ public sealed class DigitalTwinBridgeServer : IDisposable
     };
 
     private readonly string _webRootFullPath;
+    private readonly OllamaClient _ollamaClient;
+    private readonly bool _ownsOllamaClient;
     private readonly ConcurrentDictionary<Guid, WebSocketClient> _clients = new();
     private readonly object _stateSync = new();
     private readonly object _lifecycleSync = new();
@@ -217,6 +222,7 @@ public sealed class DigitalTwinBridgeServer : IDisposable
     public int HttpsPort { get; private set; }
     public bool EnableHttps { get; private set; }
     public bool AllowRemoteConnections { get; private set; }
+    public OllamaClient OllamaClient => _ollamaClient;
 
     public string BaseUrl => $"http://localhost:{Port}/";
     public string HttpsBaseUrl => $"https://localhost:{HttpsPort}/";
@@ -238,7 +244,8 @@ public sealed class DigitalTwinBridgeServer : IDisposable
         int httpsPort = DefaultHttpsPort,
         bool enableHttps = false,
         bool allowRemoteConnections = false,
-        string? certificatePath = null)
+        string? certificatePath = null,
+        OllamaClient? ollamaClient = null)
     {
         ValidatePorts(port, httpsPort, enableHttps);
 
@@ -247,6 +254,17 @@ public sealed class DigitalTwinBridgeServer : IDisposable
         EnableHttps = enableHttps;
         AllowRemoteConnections = allowRemoteConnections;
         _customCertPath = certificatePath;
+
+        if (ollamaClient is null)
+        {
+            _ollamaClient = new OllamaClient();
+            _ownsOllamaClient = true;
+        }
+        else
+        {
+            _ollamaClient = ollamaClient;
+            _ownsOllamaClient = false;
+        }
 
         string root = string.IsNullOrWhiteSpace(webRootPath)
             ? Path.Combine(AppContext.BaseDirectory, "wwwroot")
@@ -572,6 +590,14 @@ public sealed class DigitalTwinBridgeServer : IDisposable
                 return;
             }
 
+            if (HttpMethods.IsOptions(context.Request.Method) &&
+                normalizedPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+            {
+                SetCorsHeaders(context.Response);
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+                return;
+            }
+
             if (string.Equals(normalizedPath, "/api/server-info", StringComparison.OrdinalIgnoreCase))
             {
                 if (!HttpMethods.IsGet(context.Request.Method))
@@ -581,6 +607,54 @@ public sealed class DigitalTwinBridgeServer : IDisposable
                 }
 
                 await HandleApiServerInfoAsync(context.Response).ConfigureAwait(false);
+                return;
+            }
+
+            if (string.Equals(normalizedPath, "/api/ollama/config", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!HttpMethods.IsGet(context.Request.Method))
+                {
+                    await WriteJsonErrorAsync(context.Response, StatusCodes.Status405MethodNotAllowed, "Method not allowed. Use GET.").ConfigureAwait(false);
+                    return;
+                }
+
+                await HandleApiOllamaConfigAsync(context.Response).ConfigureAwait(false);
+                return;
+            }
+
+            if (string.Equals(normalizedPath, "/api/ollama/tags", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!HttpMethods.IsGet(context.Request.Method))
+                {
+                    await WriteJsonErrorAsync(context.Response, StatusCodes.Status405MethodNotAllowed, "Method not allowed. Use GET.").ConfigureAwait(false);
+                    return;
+                }
+
+                await HandleApiOllamaTagsAsync(context.Response, context.RequestAborted).ConfigureAwait(false);
+                return;
+            }
+
+            if (string.Equals(normalizedPath, "/api/ollama/generate", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!HttpMethods.IsPost(context.Request.Method))
+                {
+                    await WriteJsonErrorAsync(context.Response, StatusCodes.Status405MethodNotAllowed, "Method not allowed. Use POST.").ConfigureAwait(false);
+                    return;
+                }
+
+                await HandleApiOllamaGenerateAsync(context.Request, context.Response, context.RequestAborted).ConfigureAwait(false);
+                return;
+            }
+
+            if (string.Equals(normalizedPath, "/api/ollama/chat", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!HttpMethods.IsPost(context.Request.Method))
+                {
+                    await WriteJsonErrorAsync(context.Response, StatusCodes.Status405MethodNotAllowed, "Method not allowed. Use POST.").ConfigureAwait(false);
+                    return;
+                }
+
+                await HandleApiOllamaChatAsync(context.Request, context.Response, context.RequestAborted).ConfigureAwait(false);
                 return;
             }
 
@@ -616,14 +690,293 @@ public sealed class DigitalTwinBridgeServer : IDisposable
             connectedClients = ConnectedClientCount,
             certificateThumbprint = CertificateThumbprint,
             urls = GetAccessibleUrls(),
-            visionUrls = GetAccessibleUrls("vision.html")
+            visionUrls = GetAccessibleUrls("vision.html"),
+            ollamaUrls = GetAccessibleUrls("ollama.html"),
+            ollamaBaseUrl = _ollamaClient.BaseUrl
         };
 
         string json = JsonSerializer.Serialize(info, JsonOptions);
         response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = "application/json; charset=utf-8";
         response.Headers.CacheControl = "no-store";
+        SetCorsHeaders(response);
+        await response.WriteAsync(json, Encoding.UTF8).ConfigureAwait(false);
+    }
+
+    private async Task HandleApiOllamaConfigAsync(HttpResponse response)
+    {
+        var payload = new
+        {
+            baseUrl = _ollamaClient.BaseUrl,
+            defaultModel = OllamaClient.DefaultModel,
+            timeoutSeconds = (int)_ollamaClient.Timeout.TotalSeconds,
+            endpoints = new[]
+            {
+                new { method = "GET", path = "/api/ollama/tags", upstream = "/api/tags" },
+                new { method = "POST", path = "/api/ollama/generate", upstream = "/api/generate" },
+                new { method = "POST", path = "/api/ollama/chat", upstream = "/api/chat" }
+            }
+        };
+
+        string json = JsonSerializer.Serialize(payload, JsonOptions);
+        response.StatusCode = StatusCodes.Status200OK;
+        response.ContentType = "application/json; charset=utf-8";
+        response.Headers.CacheControl = "no-store";
+        SetCorsHeaders(response);
+        await response.WriteAsync(json, Encoding.UTF8).ConfigureAwait(false);
+    }
+
+    private async Task HandleApiOllamaTagsAsync(HttpResponse response, CancellationToken ct)
+    {
+        OllamaApiResult result = await _ollamaClient.GetTagsRawAsync(ct).ConfigureAwait(false);
+        await WriteOllamaResultAsync(response, result).ConfigureAwait(false);
+    }
+
+    private async Task HandleApiOllamaGenerateAsync(HttpRequest request, HttpResponse response, CancellationToken ct)
+    {
+        var (ok, body, errorCode, errorMessage) = await ReadBoundedBodyAsync(request, ct).ConfigureAwait(false);
+        if (!ok)
+        {
+            await WriteJsonErrorAsync(response, errorCode, errorMessage!).ConfigureAwait(false);
+            return;
+        }
+
+        if (!TryNormalizeGenerateRequest(body!, out string? normalizedJson, out string? validationError))
+        {
+            await WriteJsonErrorAsync(response, StatusCodes.Status400BadRequest, validationError!).ConfigureAwait(false);
+            return;
+        }
+
+        OllamaApiResult result = await _ollamaClient.PostJsonAsync("/api/generate", normalizedJson!, ct).ConfigureAwait(false);
+        await WriteOllamaResultAsync(response, result).ConfigureAwait(false);
+    }
+
+    private async Task HandleApiOllamaChatAsync(HttpRequest request, HttpResponse response, CancellationToken ct)
+    {
+        var (ok, body, errorCode, errorMessage) = await ReadBoundedBodyAsync(request, ct).ConfigureAwait(false);
+        if (!ok)
+        {
+            await WriteJsonErrorAsync(response, errorCode, errorMessage!).ConfigureAwait(false);
+            return;
+        }
+
+        if (!TryNormalizeChatRequest(body!, out string? normalizedJson, out string? validationError))
+        {
+            await WriteJsonErrorAsync(response, StatusCodes.Status400BadRequest, validationError!).ConfigureAwait(false);
+            return;
+        }
+
+        OllamaApiResult result = await _ollamaClient.PostJsonAsync("/api/chat", normalizedJson!, ct).ConfigureAwait(false);
+        await WriteOllamaResultAsync(response, result).ConfigureAwait(false);
+    }
+
+    private static async Task<(bool Ok, string? Body, int ErrorCode, string? ErrorMessage)> ReadBoundedBodyAsync(
+        HttpRequest request,
+        CancellationToken ct)
+    {
+        if (request.ContentLength is > MaxApiRequestBodyBytes)
+        {
+            return (false, null, StatusCodes.Status413PayloadTooLarge, $"請求內容超過上限（{MaxApiRequestBodyBytes / 1024} KB）。");
+        }
+
+        using var ms = new MemoryStream();
+        byte[] buffer = new byte[8192];
+        int totalRead = 0;
+
+        while (true)
+        {
+            int read = await request.Body.ReadAsync(buffer, ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > MaxApiRequestBodyBytes)
+            {
+                return (false, null, StatusCodes.Status413PayloadTooLarge, $"請求內容超過上限（{MaxApiRequestBodyBytes / 1024} KB）。");
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        string body = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return (false, null, StatusCodes.Status400BadRequest, "請求內容不可為空白 JSON。");
+        }
+
+        return (true, body, StatusCodes.Status200OK, null);
+    }
+
+    private static bool TryNormalizeGenerateRequest(string rawJson, out string? normalizedJson, out string? error)
+    {
+        normalizedJson = null;
+        error = null;
+
+        if (!TryParseOllamaBaseObject(rawJson, out JsonObject? obj, out error))
+        {
+            return false;
+        }
+
+        if (!TryGetCaseInsensitiveProperty(obj!, "prompt", out string? promptKey, out JsonNode? promptNode) ||
+            promptNode is not JsonValue pv ||
+            !pv.TryGetValue(out string? prompt) ||
+            string.IsNullOrWhiteSpace(prompt))
+        {
+            error = "請提供非空白的 prompt 字串欄位。";
+            return false;
+        }
+
+        _ = promptKey;
+        normalizedJson = obj!.ToJsonString(OllamaClient.JsonOptions);
+        return true;
+    }
+
+    private static bool TryNormalizeChatRequest(string rawJson, out string? normalizedJson, out string? error)
+    {
+        normalizedJson = null;
+        error = null;
+
+        if (!TryParseOllamaBaseObject(rawJson, out JsonObject? obj, out error))
+        {
+            return false;
+        }
+
+        if (!TryGetCaseInsensitiveProperty(obj!, "messages", out _, out JsonNode? messagesNode) ||
+            messagesNode is not JsonArray messages ||
+            messages.Count == 0)
+        {
+            error = "請提供非空的 messages 陣列（例如 system / user 訊息）。";
+            return false;
+        }
+
+        foreach (JsonNode? item in messages)
+        {
+            if (item is not JsonObject msgObj ||
+                !TryGetCaseInsensitiveProperty(msgObj, "role", out _, out JsonNode? roleNode) ||
+                roleNode is not JsonValue rv || !rv.TryGetValue(out string? role) || string.IsNullOrWhiteSpace(role) ||
+                !TryGetCaseInsensitiveProperty(msgObj, "content", out _, out JsonNode? contentNode) ||
+                contentNode is not JsonValue cv || !cv.TryGetValue(out string? content) || content is null)
+            {
+                error = "messages 中每筆項目必須包含 role 與 content 字串欄位。";
+                return false;
+            }
+        }
+
+        normalizedJson = obj!.ToJsonString(OllamaClient.JsonOptions);
+        return true;
+    }
+
+    private static bool TryParseOllamaBaseObject(string rawJson, out JsonObject? obj, out string? error)
+    {
+        obj = null;
+        error = null;
+
+        JsonNode? parsed;
+        try
+        {
+            parsed = JsonNode.Parse(rawJson);
+        }
+        catch (JsonException ex)
+        {
+            error = $"JSON 格式錯誤：{ex.Message}";
+            return false;
+        }
+
+        if (parsed is not JsonObject jsonObj)
+        {
+            error = "請求主體必須為 JSON 物件。";
+            return false;
+        }
+
+        if (TryGetCaseInsensitiveProperty(jsonObj, "stream", out string? streamKey, out JsonNode? streamNode))
+        {
+            if (streamNode is JsonValue sv && sv.TryGetValue(out bool streamFlag))
+            {
+                if (streamFlag)
+                {
+                    error = "目前 RESTful API 代理僅支援非串流 JSON 回應，請設定 \"stream\": false。";
+                    return false;
+                }
+            }
+            else if (streamNode is not null)
+            {
+                error = "stream 欄位必須為布林值（false）。";
+                return false;
+            }
+            else
+            {
+                jsonObj[streamKey!] = false;
+            }
+        }
+        else
+        {
+            jsonObj["stream"] = false;
+        }
+
+        if (TryGetCaseInsensitiveProperty(jsonObj, "model", out string? modelKey, out JsonNode? modelNode))
+        {
+            if (modelNode is null ||
+                (modelNode is JsonValue mv && mv.TryGetValue(out string? modelText) && string.IsNullOrWhiteSpace(modelText)))
+            {
+                jsonObj[modelKey!] = OllamaClient.DefaultModel;
+            }
+        }
+        else
+        {
+            jsonObj["model"] = OllamaClient.DefaultModel;
+        }
+
+        obj = jsonObj;
+        return true;
+    }
+
+    private static bool TryGetCaseInsensitiveProperty(JsonObject obj, string name, out string? actualKey, out JsonNode? value)
+    {
+        foreach (KeyValuePair<string, JsonNode?> kvp in obj)
+        {
+            if (string.Equals(kvp.Key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                actualKey = kvp.Key;
+                value = kvp.Value;
+                return true;
+            }
+        }
+
+        actualKey = null;
+        value = null;
+        return false;
+    }
+
+    private static void SetCorsHeaders(HttpResponse response)
+    {
         response.Headers.AccessControlAllowOrigin = "*";
+        response.Headers.AccessControlAllowMethods = "GET, POST, PUT, DELETE, OPTIONS";
+        response.Headers.AccessControlAllowHeaders = "Content-Type, Authorization";
+    }
+
+    private static async Task WriteOllamaResultAsync(HttpResponse response, OllamaApiResult result)
+    {
+        response.StatusCode = result.StatusCode;
+        response.ContentType = string.IsNullOrWhiteSpace(result.ContentType)
+            ? "application/json; charset=utf-8"
+            : result.ContentType;
+        response.Headers.CacheControl = "no-store";
+        SetCorsHeaders(response);
+        await response.WriteAsync(result.RawBody, Encoding.UTF8).ConfigureAwait(false);
+    }
+
+    private static async Task WriteJsonErrorAsync(HttpResponse response, int statusCode, string message)
+    {
+        string json = JsonSerializer.Serialize(new { error = message }, new JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        });
+        response.StatusCode = statusCode;
+        response.ContentType = "application/json; charset=utf-8";
+        response.Headers.CacheControl = "no-store";
+        SetCorsHeaders(response);
         await response.WriteAsync(json, Encoding.UTF8).ConfigureAwait(false);
     }
 
@@ -997,6 +1350,10 @@ public sealed class DigitalTwinBridgeServer : IDisposable
 
         _disposed = true;
         Stop();
+        if (_ownsOllamaClient)
+        {
+            _ollamaClient.Dispose();
+        }
     }
 
     private sealed class WebSocketClient(WebSocket socket) : IDisposable

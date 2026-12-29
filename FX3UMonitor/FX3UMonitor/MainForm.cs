@@ -35,6 +35,7 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _pollTimer = new();
     private readonly ToolTip _toolTip = new();
     private WebServerForm? _webServerForm;
+    private OllamaApiForm? _ollamaApiForm;
 
     private IFx3uPlcTransport? _activeTransport;
 
@@ -53,6 +54,7 @@ public sealed class MainForm : Form
     private Button _btnDigitalTwin = null!;
     private Button _btnVision = null!;
     private Button _btnWebServer = null!;
+    private Button _btnOllamaApi = null!;
     private CheckBox _chkAutoPoll = null!;
     private CheckBox _chkEpsonAutoContinue = null!;
     private Label _lblConnectionStatus = null!;
@@ -87,6 +89,7 @@ public sealed class MainForm : Form
     private void InitializeDigitalTwin()
     {
         _digitalTwinServer.ServerLogged += msg => OnPlcCommunicationLogged("WEB", msg);
+        _digitalTwinServer.OllamaClient.ApiLogged += msg => OnPlcCommunicationLogged("API", msg);
         _digitalTwinServer.CommandReceived += OnDigitalTwinCommandReceived;
 
         try
@@ -133,7 +136,7 @@ public sealed class MainForm : Form
             ColumnCount = 1,
             RowCount = 3
         };
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
 
@@ -198,7 +201,7 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false
+            WrapContents = true
         };
 
         var lblPort = new Label
@@ -293,10 +296,24 @@ public sealed class MainForm : Form
             BackColor = Color.FromArgb(15, 118, 110),
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 10, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
         _btnWebServer.FlatAppearance.BorderSize = 0;
         _btnWebServer.Click += OnWebServerButtonClick;
+
+        _btnOllamaApi = new Button
+        {
+            Text = "🤖 Ollama API",
+            Width = 114,
+            Height = 29,
+            BackColor = Color.FromArgb(79, 70, 229),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(0, 4, 10, 0)
+        };
+        _btnOllamaApi.FlatAppearance.BorderSize = 0;
+        _btnOllamaApi.Click += OnOllamaApiButtonClick;
+        _toolTip.SetToolTip(_btnOllamaApi, "開啟 Ollama RESTful API 測試工具（GET /api/tags、POST /api/generate、POST /api/chat）。");
 
         _chkAutoPoll = new CheckBox
         {
@@ -351,6 +368,7 @@ public sealed class MainForm : Form
             _btnDigitalTwin,
             _btnVision,
             _btnWebServer,
+            _btnOllamaApi,
             _chkAutoPoll,
             _chkEpsonAutoContinue,
             lblParams,
@@ -778,6 +796,24 @@ public sealed class MainForm : Form
             }
             _webServerForm.BringToFront();
             _webServerForm.Focus();
+        }
+    }
+
+    private void OnOllamaApiButtonClick(object? sender, EventArgs e)
+    {
+        if (_ollamaApiForm is null || _ollamaApiForm.IsDisposed)
+        {
+            _ollamaApiForm = new OllamaApiForm(_digitalTwinServer);
+            _ollamaApiForm.Show(this);
+        }
+        else
+        {
+            if (_ollamaApiForm.WindowState == FormWindowState.Minimized)
+            {
+                _ollamaApiForm.WindowState = FormWindowState.Normal;
+            }
+            _ollamaApiForm.BringToFront();
+            _ollamaApiForm.Focus();
         }
     }
 
