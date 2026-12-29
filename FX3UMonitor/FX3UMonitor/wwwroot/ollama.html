@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FX3U Ollama RESTful API 測試工作台</title>
+  <link rel="stylesheet" href="ollama.css" />
+</head>
+<body>
+  <div class="api-app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge">REST API</span>
+        <div class="brand-text">
+          <h1>Ollama RESTful API 測試工作台</h1>
+          <span class="brand-sub" id="ollama-upstream-info">代理目標：http://127.0.0.1:11434（支援 GET / POST / OPTIONS CORS）</span>
+        </div>
+      </div>
+
+      <nav class="topbar-actions" aria-label="頁面導覽">
+        <a class="nav-switch-btn" href="index.html">🌐 3D 數位孿生</a>
+        <a class="nav-switch-btn" href="vision.html">📷 視覺辨識</a>
+      </nav>
+    </header>
+
+    <main class="workspace">
+      <section class="panel config-panel">
+        <div class="panel-header">
+          <div>
+            <h2>模型清單與端點設定</h2>
+            <p class="panel-desc">透過本機 Kestrel RESTful API 代理呼叫 Ollama，避免瀏覽器 CORS 限制並支援區網 HTTPS 存取。</p>
+          </div>
+          <span id="status-pill" class="state-pill pill-idle">待機中</span>
+        </div>
+
+        <div class="toolbar">
+          <div class="field-group">
+            <label for="model-select">模型（model）</label>
+            <input id="model-select" list="model-datalist" type="text" value="gemma4:e4b" />
+            <datalist id="model-datalist">
+              <option value="gemma4:e4b"></option>
+            </datalist>
+          </div>
+          <button id="btn-get-tags" class="btn btn-primary" type="button">GET /api/ollama/tags</button>
+          <span id="tags-summary" class="meta-text">尚未查詢模型清單</span>
+        </div>
+
+        <div id="models-list" class="models-grid" aria-live="polite"></div>
+      </section>
+
+      <div class="two-col">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>POST /api/ollama/generate</h2>
+              <p class="panel-desc">單次文字生成（stream: false）</p>
+            </div>
+          </div>
+
+          <label class="block-label" for="gen-system">system（選填）</label>
+          <input id="gen-system" class="text-input" type="text" placeholder="可留空，或輸入系統角色指示..." />
+
+          <label class="block-label" for="gen-prompt">prompt</label>
+          <textarea id="gen-prompt" class="text-area" rows="3">一句話介紹五股</textarea>
+
+          <div class="action-row">
+            <button id="btn-generate" class="btn btn-primary" type="button">▶ 發送 Generate</button>
+            <span id="gen-meta" class="meta-text"></span>
+          </div>
+
+          <label class="block-label" for="gen-output">回應內容</label>
+          <pre id="gen-output" class="output-box">等待呼叫...</pre>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>POST /api/ollama/chat</h2>
+              <p class="panel-desc">多輪對話 messages: [system, user, ...]（stream: false）</p>
+            </div>
+            <button id="btn-chat-clear" class="btn btn-secondary btn-sm" type="button">清除對話</button>
+          </div>
+
+          <label class="block-label" for="chat-system">system 訊息</label>
+          <input id="chat-system" class="text-input" type="text" value="你是熟悉新北市五股與工業自動化的繁體中文助手，請簡潔回答。" />
+
+          <label class="block-label">對話紀錄</label>
+          <div id="chat-history" class="chat-history" aria-live="polite"></div>
+
+          <label class="block-label" for="chat-user">user 訊息</label>
+          <textarea id="chat-user" class="text-area" rows="2">一句話介紹五股</textarea>
+
+          <div class="action-row">
+            <button id="btn-chat" class="btn btn-accent" type="button">▶ 發送 Chat</button>
+            <span id="chat-meta" class="meta-text"></span>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>最近一次 RESTful API 原始 JSON 回應</h2>
+            <p class="panel-desc" id="last-req-info">尚未發送請求</p>
+          </div>
+        </div>
+        <pre id="raw-json" class="json-box">{}</pre>
+      </section>
+    </main>
+  </div>
+
+  <script src="ollama.js"></script>
+</body>
+</html>

@@ -435,6 +435,7 @@ public sealed class WebServerForm : Form
         }
 
         AddUrls("📷 AI 視覺辨識", "vision.html");
+        AddUrls("🤖 Ollama REST API", "ollama.html");
         AddUrls("🌐 3D 數位孿生", null);
 
         if (_lvUrls.Items.Count > 0)
