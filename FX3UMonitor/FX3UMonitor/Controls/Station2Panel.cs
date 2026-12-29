@@ -81,10 +81,10 @@ public sealed class Station2Panel : UserControl
             RowCount = 5
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 110)); // 狀態看板與計數
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));  // 控制權與三色塔燈
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));      // 控制權與三色塔燈
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 122)); // 自動/原點/急停控制（雙列防裁切）
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));  // 手動安全點動
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));  // 離線模擬測試列
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));      // 離線模擬測試列（自動撐開不裁切）
 
         root.Controls.Add(BuildDashboardGroup(), 0, 0);
         root.Controls.Add(BuildAuthorityAndLampsGroup(), 0, 1);
@@ -185,15 +185,19 @@ public sealed class Station2Panel : UserControl
         var group = new GroupBox
         {
             Text = "控制權切換與實體控制面板狀態",
-            Dock = DockStyle.Fill,
-            Padding = new Padding(8, 4, 8, 4)
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(8, 6, 8, 8)
         };
 
         var flow = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false
+            WrapContents = true
         };
 
         _rbMonitorOnly = new RadioButton
@@ -385,34 +389,57 @@ public sealed class Station2Panel : UserControl
         _grpSimulator = new GroupBox
         {
             Text = "離線模擬機台測試工具（無實體 PLC 時模擬進料與急停）",
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Visible = false,
-            Padding = new Padding(8, 2, 8, 4)
+            Padding = new Padding(8, 6, 8, 8),
+            Margin = new Padding(0, 4, 0, 0)
         };
 
-        var flow = new FlowLayoutPanel
+        var grid = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 6,
+            RowCount = 1,
+            Margin = new Padding(0)
         };
+        for (int c = 0; c < 6; c++)
+        {
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 6f));
+        }
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var btnRedUp = CreateSimButton("放紅料 (朝上)", Color.Firebrick);
+        btnRedUp.Dock = DockStyle.Fill;
+        btnRedUp.MinimumSize = new Size(0, 36);
         btnRedUp.Click += (_, _) => _simulator?.PlaceWorkpiece(isRed: true, openingUp: true);
 
         var btnRedDown = CreateSimButton("放紅料 (朝下・需翻轉)", Color.IndianRed);
+        btnRedDown.Dock = DockStyle.Fill;
+        btnRedDown.MinimumSize = new Size(0, 36);
         btnRedDown.Click += (_, _) => _simulator?.PlaceWorkpiece(isRed: true, openingUp: false);
 
         var btnBlackUp = CreateSimButton("放黑料 (朝上・RL閃)", Color.FromArgb(30, 41, 59));
+        btnBlackUp.Dock = DockStyle.Fill;
+        btnBlackUp.MinimumSize = new Size(0, 36);
         btnBlackUp.Click += (_, _) => _simulator?.PlaceWorkpiece(isRed: false, openingUp: true);
 
         var btnBlackDown = CreateSimButton("放黑料 (朝下・翻轉+RL閃)", Color.FromArgb(51, 65, 85));
+        btnBlackDown.Dock = DockStyle.Fill;
+        btnBlackDown.MinimumSize = new Size(0, 36);
         btnBlackDown.Click += (_, _) => _simulator?.PlaceWorkpiece(isRed: false, openingUp: false);
 
         var btnClearPart = CreateSimButton("移除進料工件", Color.FromArgb(100, 116, 139));
+        btnClearPart.Dock = DockStyle.Fill;
+        btnClearPart.MinimumSize = new Size(0, 36);
         btnClearPart.Click += (_, _) => _simulator?.ClearWorkpiece();
 
         _btnSimEmsToggle = CreateSimButton("模擬實體急停 X17=OFF", Color.DarkRed);
+        _btnSimEmsToggle.Dock = DockStyle.Fill;
+        _btnSimEmsToggle.MinimumSize = new Size(0, 36);
         _btnSimEmsToggle.Click += (_, _) =>
         {
             if (_simulator is null) return;
@@ -421,8 +448,13 @@ public sealed class Station2Panel : UserControl
             UpdateSimEmsButtonText();
         };
 
-        flow.Controls.AddRange([btnRedUp, btnRedDown, btnBlackUp, btnBlackDown, btnClearPart, _btnSimEmsToggle]);
-        _grpSimulator.Controls.Add(flow);
+        grid.Controls.Add(btnRedUp, 0, 0);
+        grid.Controls.Add(btnRedDown, 1, 0);
+        grid.Controls.Add(btnBlackUp, 2, 0);
+        grid.Controls.Add(btnBlackDown, 3, 0);
+        grid.Controls.Add(btnClearPart, 4, 0);
+        grid.Controls.Add(_btnSimEmsToggle, 5, 0);
+        _grpSimulator.Controls.Add(grid);
         return _grpSimulator;
     }
 

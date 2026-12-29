@@ -123,9 +123,10 @@ public sealed class MainForm : Form
     private void InitializeUi()
     {
         Text = "機丙機台監控系統 - 三菱 PLC FX3U（I/O 監控 & 第二題顏色辨別與姿勢調整）";
+        AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1240, 820);
-        Size = new Size(1280, 860);
+        Size = new Size(1320, 880);
         BackColor = Color.FromArgb(245, 247, 250);
         Font = new Font("Microsoft JhengHei UI", 9.5f);
 
@@ -136,9 +137,9 @@ public sealed class MainForm : Form
             ColumnCount = 1,
             RowCount = 3
         };
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rootLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
+        rootLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 175));
 
         var tabControl = new TabControl
         {
@@ -188,139 +189,131 @@ public sealed class MainForm : Form
         return panel;
     }
 
+    private static Button CreateToolbarButton(string text, Color? backColor = null, int rightMargin = 6)
+    {
+        var btn = new Button
+        {
+            Text = text,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(0, 32),
+            Padding = new Padding(7, 3, 7, 3),
+            Margin = new Padding(0, 2, rightMargin, 2)
+        };
+
+        if (backColor.HasValue)
+        {
+            btn.BackColor = backColor.Value;
+            btn.ForeColor = Color.White;
+            btn.FlatStyle = FlatStyle.Flat;
+            btn.FlatAppearance.BorderSize = 0;
+        }
+
+        return btn;
+    }
+
     private GroupBox BuildConnectionGroup()
     {
         var group = new GroupBox
         {
             Text = "Serial Port 連線設定（三菱 PLC FX3U / 離線模擬）",
-            Dock = DockStyle.Fill,
-            Padding = new Padding(10, 4, 10, 6)
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(10, 6, 10, 8),
+            Margin = new Padding(0, 0, 0, 6)
         };
 
-        var flow = new FlowLayoutPanel
+        var rows = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2
+        };
+        rows.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rows.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var row1 = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = true
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 4)
         };
 
         var lblPort = new Label
         {
             Text = "COM Port：",
             AutoSize = true,
-            Margin = new Padding(0, 9, 4, 0)
+            Margin = new Padding(0, 8, 4, 0)
         };
 
         _cmbPorts = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             Width = 100,
-            Margin = new Padding(0, 5, 6, 0)
-        };
-
-        _btnRefreshPorts = new Button
-        {
-            Text = "重新整理",
-            Width = 78,
-            Height = 29,
             Margin = new Padding(0, 4, 8, 0)
         };
+
+        _btnRefreshPorts = CreateToolbarButton("重新整理");
         _btnRefreshPorts.Click += (_, _) => RefreshAvailablePorts();
 
-        _btnConnect = new Button
-        {
-            Text = "連線 PLC",
-            Width = 88,
-            Height = 29,
-            BackColor = Color.FromArgb(37, 99, 235),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 8, 0)
-        };
-        _btnConnect.FlatAppearance.BorderSize = 0;
+        _btnConnect = CreateToolbarButton("連線 PLC", Color.FromArgb(37, 99, 235));
         _btnConnect.Click += OnConnectButtonClick;
 
-        _btnSimulate = new Button
-        {
-            Text = "離線模擬",
-            Width = 88,
-            Height = 29,
-            BackColor = Color.FromArgb(124, 58, 237),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 10, 0)
-        };
-        _btnSimulate.FlatAppearance.BorderSize = 0;
+        _btnSimulate = CreateToolbarButton("離線模擬", Color.FromArgb(124, 58, 237), 10);
         _btnSimulate.Click += OnSimulateButtonClick;
 
-        _btnReadOnce = new Button
-        {
-            Text = "單次讀取",
-            Width = 82,
-            Height = 29,
-            Margin = new Padding(0, 4, 8, 0)
-        };
+        _btnReadOnce = CreateToolbarButton("單次讀取");
         _btnReadOnce.Click += async (_, _) => await PollPlcStatesAsync();
 
-        _btnDigitalTwin = new Button
-        {
-            Text = "🌐 3D 數位孿生",
-            Width = 114,
-            Height = 29,
-            BackColor = Color.FromArgb(13, 148, 136),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 8, 0)
-        };
-        _btnDigitalTwin.FlatAppearance.BorderSize = 0;
+        _btnDigitalTwin = CreateToolbarButton("🌐 3D 數位孿生", Color.FromArgb(13, 148, 136));
         _btnDigitalTwin.Click += OnDigitalTwinButtonClick;
 
-        _btnVision = new Button
-        {
-            Text = "📷 視覺辨識",
-            Width = 100,
-            Height = 29,
-            BackColor = Color.FromArgb(217, 119, 6),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 8, 0)
-        };
-        _btnVision.FlatAppearance.BorderSize = 0;
+        _btnVision = CreateToolbarButton("📷 視覺辨識", Color.FromArgb(217, 119, 6));
         _btnVision.Click += OnVisionButtonClick;
 
-        _btnWebServer = new Button
-        {
-            Text = "🔒 Web Server",
-            Width = 110,
-            Height = 29,
-            BackColor = Color.FromArgb(15, 118, 110),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 8, 0)
-        };
-        _btnWebServer.FlatAppearance.BorderSize = 0;
+        _btnWebServer = CreateToolbarButton("🔒 Web Server", Color.FromArgb(15, 118, 110));
         _btnWebServer.Click += OnWebServerButtonClick;
 
-        _btnOllamaApi = new Button
-        {
-            Text = "🤖 Ollama API",
-            Width = 114,
-            Height = 29,
-            BackColor = Color.FromArgb(79, 70, 229),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Margin = new Padding(0, 4, 10, 0)
-        };
-        _btnOllamaApi.FlatAppearance.BorderSize = 0;
+        _btnOllamaApi = CreateToolbarButton("🤖 Ollama API", Color.FromArgb(79, 70, 229), 0);
         _btnOllamaApi.Click += OnOllamaApiButtonClick;
         _toolTip.SetToolTip(_btnOllamaApi, "開啟 Ollama RESTful API 測試工具（GET /api/tags、POST /api/generate、POST /api/chat）。");
+
+        row1.Controls.AddRange(
+        [
+            lblPort,
+            _cmbPorts,
+            _btnRefreshPorts,
+            _btnConnect,
+            _btnSimulate,
+            _btnReadOnce,
+            _btnDigitalTwin,
+            _btnVision,
+            _btnWebServer,
+            _btnOllamaApi
+        ]);
+
+        var row2 = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,
+            Margin = new Padding(0, 2, 0, 0)
+        };
 
         _chkAutoPoll = new CheckBox
         {
             Text = $"自動輪詢 ({PollIntervalMs}ms)",
             Checked = true,
             AutoSize = true,
-            Margin = new Padding(0, 8, 10, 0)
+            Margin = new Padding(0, 4, 14, 2)
         };
         _chkAutoPoll.CheckedChanged += (_, _) =>
         {
@@ -336,16 +329,16 @@ public sealed class MainForm : Form
             Checked = true,
             AutoSize = true,
             ForeColor = Color.FromArgb(15, 118, 110),
-            Margin = new Padding(0, 8, 10, 0)
+            Margin = new Padding(0, 4, 14, 2)
         };
         _toolTip.SetToolTip(_chkEpsonAutoContinue, "啟用後，當 Epson RC+ 7.0 放入工件或進料倉 s0 感測到工件時，自動續動數位孿生單一循環。");
 
         var lblParams = new Label
         {
-            Text = "9600,7,E,1",
+            Text = "參數：9600, 7, Even, 1",
             AutoSize = true,
             ForeColor = Color.FromArgb(71, 85, 105),
-            Margin = new Padding(0, 9, 8, 0)
+            Margin = new Padding(0, 5, 14, 2)
         };
 
         _lblConnectionStatus = new Label
@@ -354,28 +347,20 @@ public sealed class MainForm : Form
             AutoSize = true,
             Font = new Font(Font, FontStyle.Bold),
             ForeColor = Color.Crimson,
-            Margin = new Padding(0, 9, 0, 0)
+            Margin = new Padding(0, 5, 0, 2)
         };
 
-        flow.Controls.AddRange(
+        row2.Controls.AddRange(
         [
-            lblPort,
-            _cmbPorts,
-            _btnRefreshPorts,
-            _btnConnect,
-            _btnSimulate,
-            _btnReadOnce,
-            _btnDigitalTwin,
-            _btnVision,
-            _btnWebServer,
-            _btnOllamaApi,
             _chkAutoPoll,
             _chkEpsonAutoContinue,
             lblParams,
             _lblConnectionStatus
         ]);
 
-        group.Controls.Add(flow);
+        rows.Controls.Add(row1, 0, 0);
+        rows.Controls.Add(row2, 0, 1);
+        group.Controls.Add(rows);
         return group;
     }
 
@@ -482,7 +467,7 @@ public sealed class MainForm : Form
             RowCount = 2
         };
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         _txtLog = new TextBox
         {
@@ -498,8 +483,11 @@ public sealed class MainForm : Form
         var btnClear = new Button
         {
             Text = "清除紀錄",
-            Width = 88,
-            Height = 24,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(92, 28),
+            Padding = new Padding(10, 2, 10, 2),
+            Margin = new Padding(0, 4, 0, 0),
             Anchor = AnchorStyles.Right | AnchorStyles.Bottom
         };
         btnClear.Click += (_, _) => _txtLog.Clear();

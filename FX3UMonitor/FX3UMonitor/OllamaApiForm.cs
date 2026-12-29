@@ -64,9 +64,10 @@ public sealed class OllamaApiForm : Form
     private void InitializeUi()
     {
         Text = "Ollama RESTful API 測試工具（GET / POST / PUT / DELETE）";
+        AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterParent;
-        MinimumSize = new Size(920, 680);
-        Size = new Size(980, 740);
+        MinimumSize = new Size(940, 700);
+        Size = new Size(1060, 780);
         BackColor = Color.FromArgb(245, 247, 250);
         Font = new Font("Microsoft JhengHei UI", 9.5f);
 
@@ -77,9 +78,9 @@ public sealed class OllamaApiForm : Form
             ColumnCount = 1,
             RowCount = 3
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var tabs = new TabControl { Dock = DockStyle.Fill };
         tabs.TabPages.Add(BuildGenerateTab());
@@ -98,40 +99,48 @@ public sealed class OllamaApiForm : Form
         var grp = new GroupBox
         {
             Text = "Ollama 伺服器連線設定（預設 http://127.0.0.1:11434）",
-            Dock = DockStyle.Fill,
-            Padding = new Padding(10, 6, 10, 6)
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(10, 8, 10, 8),
+            Margin = new Padding(0, 0, 0, 8)
         };
 
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
             RowCount = 2
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var row1 = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 4)
         };
 
-        var lblUrl = new Label { Text = "Base URL：", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
+        var lblUrl = new Label { Text = "Base URL：", AutoSize = true, Margin = new Padding(0, 8, 4, 0) };
         _txtBaseUrl = new TextBox
         {
             Width = 280,
             Font = new Font("Consolas", 9.5f),
-            Margin = new Padding(0, 3, 6, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
-        _btnApplyUrl = CreateButton("套用網址", Color.FromArgb(51, 65, 85), 88);
+        _btnApplyUrl = CreateButton("套用網址", Color.FromArgb(51, 65, 85), 96);
         _btnApplyUrl.Click += (_, _) => ApplyBaseUrl();
 
-        _btnOpenWeb = CreateButton("🌐 開啟 Web 測試頁", Color.FromArgb(13, 148, 136), 146);
+        _btnOpenWeb = CreateButton("🌐 開啟 Web 測試頁", Color.FromArgb(13, 148, 136), 160);
         _btnOpenWeb.Click += (_, _) => OpenWebPage();
 
-        _btnCancel = CreateButton("⏹ 取消請求", Color.FromArgb(220, 38, 38), 96);
+        _btnCancel = CreateButton("⏹ 取消請求", Color.FromArgb(220, 38, 38), 110);
         _btnCancel.Enabled = false;
         _btnCancel.Click += (_, _) => _activeCts?.Cancel();
 
@@ -139,22 +148,25 @@ public sealed class OllamaApiForm : Form
 
         var row2 = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false
+            WrapContents = true,
+            Margin = new Padding(0, 2, 0, 0)
         };
 
-        var lblModel = new Label { Text = "模型名稱：", AutoSize = true, Margin = new Padding(0, 6, 4, 0) };
+        var lblModel = new Label { Text = "模型名稱：", AutoSize = true, Margin = new Padding(0, 8, 4, 0) };
         _cmbModel = new ComboBox
         {
-            Width = 240,
+            Width = 260,
             Font = new Font("Consolas", 9.5f),
             DropDownStyle = ComboBoxStyle.DropDown,
-            Margin = new Padding(0, 3, 8, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
         _cmbModel.Items.Add(OllamaClient.DefaultModel);
 
-        _btnGetTags = CreateButton("GET /api/tags（取得模型清單）", Color.FromArgb(37, 99, 235), 220);
+        _btnGetTags = CreateButton("GET /api/tags（取得模型清單）", Color.FromArgb(37, 99, 235), 240);
         _btnGetTags.Click += async (_, _) => await FetchTagsAsync();
 
         row2.Controls.AddRange([lblModel, _cmbModel, _btnGetTags]);
@@ -179,19 +191,27 @@ public sealed class OllamaApiForm : Form
             ColumnCount = 1,
             RowCount = 4
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
 
-        var grpSystem = new GroupBox { Text = "System Prompt（選填）", Dock = DockStyle.Fill, Padding = new Padding(6, 4, 6, 4) };
-        _txtGenSystem = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "可留空，或輸入系統角色指示..." };
+        var grpSystem = new GroupBox
+        {
+            Text = "System Prompt（選填）",
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(8, 6, 8, 8),
+            Margin = new Padding(0, 0, 0, 6)
+        };
+        _txtGenSystem = new TextBox { Dock = DockStyle.Top, PlaceholderText = "可留空，或輸入系統角色指示..." };
         grpSystem.Controls.Add(_txtGenSystem);
 
-        var grpPrompt = new GroupBox { Text = "Prompt（stream: false）", Dock = DockStyle.Fill, Padding = new Padding(6, 4, 6, 4) };
+        var grpPrompt = new GroupBox { Text = "Prompt（stream: false）", Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 8) };
         var promptGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         promptGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        promptGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+        promptGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _txtGenPrompt = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -199,7 +219,7 @@ public sealed class OllamaApiForm : Form
             ScrollBars = ScrollBars.Vertical,
             Text = DefaultUserPrompt
         };
-        _btnGenSend = CreateButton("▶ POST /api/generate", Color.FromArgb(37, 99, 235), 152);
+        _btnGenSend = CreateButton("▶ POST /api/generate", Color.FromArgb(37, 99, 235), 196);
         _btnGenSend.Dock = DockStyle.Fill;
         _btnGenSend.Margin = new Padding(8, 2, 0, 2);
         _btnGenSend.Click += async (_, _) => await SendGenerateAsync();
@@ -237,24 +257,32 @@ public sealed class OllamaApiForm : Form
             ColumnCount = 1,
             RowCount = 4
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 46));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 88));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 108));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 54));
 
-        var grpSys = new GroupBox { Text = "system 訊息（messages[0]）", Dock = DockStyle.Fill, Padding = new Padding(6, 4, 6, 4) };
-        _txtChatSystem = new TextBox { Dock = DockStyle.Fill, Text = DefaultSystemPrompt };
+        var grpSys = new GroupBox
+        {
+            Text = "system 訊息（messages[0]）",
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(8, 6, 8, 8),
+            Margin = new Padding(0, 0, 0, 6)
+        };
+        _txtChatSystem = new TextBox { Dock = DockStyle.Top, Text = DefaultSystemPrompt };
         grpSys.Controls.Add(_txtChatSystem);
 
         var grpHist = new GroupBox { Text = "對話紀錄（user / assistant）", Dock = DockStyle.Fill, Padding = new Padding(6, 4, 6, 6) };
         _txtChatHistory = CreateOutputTextBox(dark: false);
         grpHist.Controls.Add(_txtChatHistory);
 
-        var grpUser = new GroupBox { Text = "user 訊息（stream: false）", Dock = DockStyle.Fill, Padding = new Padding(6, 4, 6, 4) };
+        var grpUser = new GroupBox { Text = "user 訊息（stream: false）", Dock = DockStyle.Fill, Padding = new Padding(8, 6, 8, 8) };
         var userGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
         userGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        userGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
-        userGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+        userGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        userGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         _txtChatUser = new TextBox
         {
@@ -263,12 +291,12 @@ public sealed class OllamaApiForm : Form
             ScrollBars = ScrollBars.Vertical,
             Text = DefaultUserPrompt
         };
-        _btnChatSend = CreateButton("▶ POST /api/chat", Color.FromArgb(124, 58, 237), 138);
+        _btnChatSend = CreateButton("▶ POST /api/chat", Color.FromArgb(124, 58, 237), 168);
         _btnChatSend.Dock = DockStyle.Fill;
         _btnChatSend.Margin = new Padding(8, 2, 0, 2);
         _btnChatSend.Click += async (_, _) => await SendChatAsync();
 
-        _btnChatClear = CreateButton("清除對話", Color.FromArgb(71, 85, 105), 88);
+        _btnChatClear = CreateButton("清除對話", Color.FromArgb(71, 85, 105), 100);
         _btnChatClear.Dock = DockStyle.Fill;
         _btnChatClear.Margin = new Padding(6, 2, 0, 2);
         _btnChatClear.Click += (_, _) => ClearChatHistory();
@@ -304,18 +332,26 @@ public sealed class OllamaApiForm : Form
             ColumnCount = 1,
             RowCount = 4
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 42));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 58));
 
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        var bar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 4)
+        };
         _cmbMethod = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 96,
+            Width = 100,
             Font = new Font("Consolas", 9.5f, FontStyle.Bold),
-            Margin = new Padding(0, 5, 6, 0)
+            Margin = new Padding(0, 4, 6, 0)
         };
         _cmbMethod.Items.AddRange(["GET", "POST", "PUT", "DELETE"]);
         _cmbMethod.SelectedIndex = 0;
@@ -325,26 +361,31 @@ public sealed class OllamaApiForm : Form
             Width = 360,
             Font = new Font("Consolas", 9.5f),
             Text = "/api/tags",
-            Margin = new Padding(0, 5, 8, 0)
+            Margin = new Padding(0, 4, 8, 0)
         };
 
-        _btnRawSend = CreateButton("▶ 發送請求", Color.FromArgb(22, 163, 74), 110);
+        _btnRawSend = CreateButton("▶ 發送請求", Color.FromArgb(22, 163, 74), 118);
         _btnRawSend.Click += async (_, _) => await SendRawRestAsync();
 
         bar.Controls.AddRange([_cmbMethod, _txtPath, _btnRawSend]);
 
-        var presets = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        var presets = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,
+            Margin = new Padding(0, 0, 0, 6)
+        };
         var lblPreset = new Label { Text = "快速範本：", AutoSize = true, Margin = new Padding(0, 8, 4, 0) };
-        var btnPresetTags = CreateButton("GET /api/tags", Color.FromArgb(51, 65, 85), 118);
-        btnPresetTags.Height = 26;
+        var btnPresetTags = CreateButton("GET /api/tags", Color.FromArgb(51, 65, 85), 124);
         btnPresetTags.Click += (_, _) => LoadPresetTags();
 
-        var btnPresetGen = CreateButton("POST /api/generate", Color.FromArgb(51, 65, 85), 144);
-        btnPresetGen.Height = 26;
+        var btnPresetGen = CreateButton("POST /api/generate", Color.FromArgb(51, 65, 85), 156);
         btnPresetGen.Click += (_, _) => LoadPresetGenerate();
 
-        var btnPresetChat = CreateButton("POST /api/chat", Color.FromArgb(51, 65, 85), 122);
-        btnPresetChat.Height = 26;
+        var btnPresetChat = CreateButton("POST /api/chat", Color.FromArgb(51, 65, 85), 132);
         btnPresetChat.Click += (_, _) => LoadPresetChat();
 
         presets.Controls.AddRange([lblPreset, btnPresetTags, btnPresetGen, btnPresetChat]);
@@ -367,10 +408,16 @@ public sealed class OllamaApiForm : Form
 
     private Panel BuildStatusBar()
     {
-        var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4, 6, 4, 2) };
+        var panel = new Panel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(4, 6, 4, 4)
+        };
         _lblStatus = new Label
         {
-            Dock = DockStyle.Fill,
+            AutoSize = true,
             Text = "就緒：點擊「GET /api/tags」確認 Ollama 連線狀態與可用模型。",
             ForeColor = Color.FromArgb(51, 65, 85),
             TextAlign = ContentAlignment.MiddleLeft
@@ -731,13 +778,15 @@ public sealed class OllamaApiForm : Form
         var btn = new Button
         {
             Text = text,
-            Width = width,
-            Height = 29,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(width, 32),
+            Padding = new Padding(10, 4, 10, 4),
             BackColor = backColor,
             ForeColor = Color.White,
             FlatStyle = FlatStyle.Flat,
             Font = new Font("Microsoft JhengHei UI", 9f, FontStyle.Bold),
-            Margin = new Padding(0, 2, 8, 0)
+            Margin = new Padding(0, 2, 8, 2)
         };
         btn.FlatAppearance.BorderSize = 0;
         return btn;
